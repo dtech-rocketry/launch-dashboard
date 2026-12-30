@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""Tests for the launch-dashboard bridge (stdlib unittest only).
+
+Run:  python test_dashboard.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import queue
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import dashboard  # noqa: E402
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class ParseTests(unittest.TestCase):
+    def test_base_4_column_line(self):
+        rec = dashboard.parse_telemetry_line("0,4000,5090,87")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["flight_state"], 0)
+        self.assertEqual(rec["battery_mv"], 4000)
+        self.assertEqual(rec["vbus_mv"], 5090)
+        self.assertEqual(rec["battery_percent"], 87)
+        self.assertIsNone(rec["alt_m"])
+        self.assertIsNone(rec["uptime_s"])
+
+    def test_unknown_percent_sentinel(self):
+        rec = dashboard.parse_telemetry_line("0,0,5090,-1")
+        self.assertIsNotNone(rec)
+        self.assertIsNone(rec["battery_percent"])
+
+    def test_extended_8_column_line(self):
+        rec = dashboard.parse_telemetry_line("3,4100,0,95,120.55,121.20,0.012,42.75")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["flight_state"], 3)
+        self.assertAlmostEqual(rec["alt_m"], 120.55)
+        self.assertAlmostEqual(rec["peak_m"], 121.20)
+        self.assertAlmostEqual(rec["accel_g"], 0.012)
+        self.assertAlmostEqual(rec["uptime_s"], 42.75)
+
+    def test_rejects_garbage(self):
+        for line in ["", "   ", "hello world", "0,1,2", "9,0,0,0", "x,1,2,3", "nan,0,0,0"]:
+            self.assertIsNone(dashboard.parse_telemetry_line(line), line)
+
+    def test_ignores_log_header_and_comments(self):
+        self.assertIsNone(dashboard.parse_telemetry_line(dashboard.CSV_HEADER.strip()))
+        self.assertIsNone(dashboard.parse_telemetry_line("# comment"))
+
+    def test_csv_round_trip(self):
+        rec = dashboard.parse_telemetry_line("2,4100,5000,95")
+        line = dashboard.telemetry_to_csv(rec)
+        self.assertEqual(line, "2,4100,5000,95\n")
+        rec2 = dashboard.parse_telemetry_line("2,4100,5000,95,10.5,11.0,3.5,7.25")
+        self.assertEqual(dashboard.telemetry_to_csv(rec2), "2,4100,5000,95,10.50,11.00,3.500,7.25\n")
+
+    def test_record_log_round_trip(self):
+        rec = dashboard.parse_telemetry_line("4,4050,0,88,87.32,90.75,-0.40,31.5")
+        row = dashboard.record_to_log_line(rec)
+        back = dashboard.parse_log_line(row)
+        self.assertIsNotNone(back)
+        self.assertEqual(back["flight_state"], 4)
+        self.assertEqual(back["battery_mv"], 4050)
+        self.assertAlmostEqual(back["alt_m"], 87.32)
+        self.assertAlmostEqual(back["accel_g"], -0.4)
+        self.assertAlmostEqual(back["uptime_s"], 31.5)
+
+    def test_record_log_handles_missing_fields(self):
+        rec = dashboard.parse_telemetry_line("0,0,5090,-1")
+        row = dashboard.record_to_log_line(rec)
+        back = dashboard.parse_log_line(row)
+        self.assertIsNotNone(back)
+        self.assertIsNone(back["battery_percent"])
+        self.assertIsNone(back["alt_m"])
+        self.assertIsNone(back["uptime_s"])
+        self.assertEqual(back["vbus_mv"], 5090)
+
+
+class DemoFlightTests(unittest.TestCase):
+    def test_full_flight_profile(self):
+        flight = dashboard.DemoFlight()
+        seen = []
+        max_alt = 0.0
+        max_accel = 0.0
+        t = 0.0
+        while t < 45.0:
+            rec = flight.step(0.05)
+            t += 0.05
+            if not seen or seen[-1] != rec["flight_state"]:
+                seen.append(rec["flight_state"])
+            max_alt = max(max_alt, rec["alt_m"])
+            max_accel = max(max_accel, abs(rec["accel_g"]))
+            if len(seen) >= 6 and rec["flight_state"] == 5:
+                break
+        self.assertEqual(seen[:6], [0, 1, 2, 3, 4, 5])
+        self.assertAlmostEqual(max_alt, 152.0, delta=6.0)
+        self.assertGreater(max_accel, 2.5)
+        # telemetry record shape
+        self.assertEqual(set(rec), {"type", "t", "flight_state", "battery_mv", "vbus_mv",
+                                    "battery_percent", "alt_m", "peak_m", "accel_g", "uptime_s"})
+
+    def test_loops_back_to_idle(self):
+        flight = dashboard.DemoFlight()
+        reached_landed = False
+        restarted = False
+        for _ in range(int(60 / 0.1)):
+            rec = flight.step(0.1)
+            if rec["flight_state"] == 5:
+                reached_landed = True
+            elif reached_landed and rec["flight_state"] == 0:
+                restarted = True
+                break
+        self.assertTrue(reached_landed)
+        self.assertTrue(restarted)
+
+
+class HubTests(unittest.TestCase):
+    def test_publish_and_subscribe(self):
+        hub = dashboard.Hub()
+        q = hub.subscribe()
+        first = q.get(timeout=1)
+        self.assertEqual(first["type"], "status")
+        hub.publish_status("gs", "connected", "Connected to ground station 1.2.3.4:5005")
+        msg = q.get(timeout=1)
+        self.assertEqual(msg["state"], "connected")
+        hub.publish({"type": "telemetry", "flight_state": 1, "battery_mv": 4000, "vbus_mv": 5000,
+                     "battery_percent": 80, "alt_m": 1.0, "peak_m": 1.0, "accel_g": 0.0, "uptime_s": 2.0})
+        msg = q.get(timeout=1)
+        self.assertEqual(msg["type"], "telemetry")
+        self.assertEqual(msg["flight_state"], 1)
+        hub.unsubscribe(q)
+        self.assertEqual(hub.client_count(), 0)
+        hub.close()
+
+    def test_late_subscriber_gets_last_telemetry(self):
+        hub = dashboard.Hub()
+        hub.publish({"type": "telemetry", "flight_state": 2, "battery_mv": 4000, "vbus_mv": 5000,
+                     "battery_percent": 80, "alt_m": 5.0, "peak_m": 5.0, "accel_g": 1.5, "uptime_s": 3.0})
+        q = hub.subscribe()
+        got = [q.get(timeout=1), q.get(timeout=1)]
+        self.assertEqual(got[0]["type"], "status")
+        self.assertEqual(got[1]["type"], "telemetry")
+        hub.close()
+
+    def test_record_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "rec.csv"
+            hub = dashboard.Hub(record_path=str(path))
+            hub.publish(dashboard.parse_telemetry_line("0,4000,5090,87"))
+            hub.publish(dashboard.parse_telemetry_line("1,4000,5090,87,2.5,2.5,0.10,9.90"))
+            hub.close()
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], dashboard.CSV_HEADER.strip())
+            self.assertEqual(len(lines), 3)
+            self.assertTrue(lines[1].startswith(",0,4000,5090,87"))
+            back = dashboard.parse_log_line(lines[2])
+            self.assertIsNotNone(back)
+            self.assertAlmostEqual(back["uptime_s"], 9.9)
+            self.assertEqual(back["flight_state"], 1)
+
+
+class SourceTests(unittest.TestCase):
+    def test_gs_source_reads_lines_and_reports_status(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+
+        def serve():
+            conn, _ = srv.accept()
+            conn.sendall(b"0,4000,5090,87\n1,4010,5090,86,1.5,1.5,0.10,5.00\n")
+            time.sleep(0.2)
+            conn.close()
+
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        hub = dashboard.Hub()
+        stop = threading.Event()
+        src = threading.Thread(target=dashboard.run_gs_source, args=(hub, "127.0.0.1", port, stop), daemon=True)
+        src.start()
+        q = hub.subscribe()
+        statuses = []
+        telemetry = []
+        deadline = time.time() + 4.0
+        while time.time() < deadline and len(telemetry) < 2:
+            try:
+                msg = q.get(timeout=0.2)
+            except queue.Empty:
+                continue
+            if msg["type"] == "status":
+                statuses.append((msg["source"], msg["state"]))
+            elif msg["type"] == "telemetry":
+                telemetry.append(msg)
+        stop.set()
+        srv.close()
+        self.assertIn(("gs", "connected"), statuses)
+        self.assertEqual([m["flight_state"] for m in telemetry], [0, 1])
+        self.assertAlmostEqual(telemetry[1]["alt_m"], 1.5)
+        hub.close()
+
+    def test_replay_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "flight.csv"
+            path.write_text(
+                dashboard.CSV_HEADER
+                + "1.0,0,4000,0,90,0.0,0.0,0.00\n"
+                + "1.2,1,4000,0,90,0.5,0.5,0.10\n"
+                + "1.4,2,3990,0,89,3.0,3.0,2.50\n",
+                encoding="utf-8",
+            )
+            hub = dashboard.Hub()
+            stop = threading.Event()
+            t = threading.Thread(target=dashboard.run_replay_source, args=(hub, str(path), stop), daemon=True)
+            t.start()
+            q = hub.subscribe()
+            telemetry = []
+            finished = False
+            deadline = time.time() + 4.0
+            while time.time() < deadline:
+                try:
+                    msg = q.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if msg["type"] == "telemetry":
+                    telemetry.append(msg)
+                elif msg["type"] == "status" and msg["state"] == "finished":
+                    finished = True
+                    break
+            t.join(timeout=1)
+            self.assertEqual([m["flight_state"] for m in telemetry], [0, 1, 2])
+            self.assertTrue(finished)
+            hub.close()
+
+
+class HttpTests(unittest.TestCase):
+    def test_demo_bridge_serves_page_and_sse(self):
+        port = free_port()
+        proc = subprocess.Popen(
+            [sys.executable, str(HERE / "dashboard.py"), "--demo", "--no-browser",
+             "--bind", "127.0.0.1", "--http-port", str(port)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        try:
+            deadline = time.time() + 10
+            html = None
+            while time.time() < deadline:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as resp:
+                        html = resp.read().decode("utf-8")
+                    break
+                except OSError:
+                    time.sleep(0.2)
+            self.assertIsNotNone(html, "server did not start")
+            self.assertIn("Launch Dashboard", html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
+                health = json.loads(resp.read())
+            self.assertTrue(health["ok"])
+
+            # Read a few SSE messages.
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=4) as resp:
+                self.assertTrue(resp.headers["Content-Type"].startswith("text/event-stream"))
+                seen_status = seen_telemetry = False
+                start = time.time()
+                while time.time() - start < 4.0 and not (seen_status and seen_telemetry):
+                    line = resp.readline().decode("utf-8")
+                    if not line.startswith("data: "):
+                        continue
+                    msg = json.loads(line[6:])
+                    if msg["type"] == "status" and msg["state"] == "connected":
+                        seen_status = True
+                    elif msg["type"] == "telemetry":
+                        seen_telemetry = True
+                        self.assertIn("alt_m", msg)
+                self.assertTrue(seen_status, "no connected status event")
+                self.assertTrue(seen_telemetry, "no telemetry event")
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
