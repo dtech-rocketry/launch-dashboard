@@ -2,8 +2,9 @@
 """Launch Dashboard bridge.
 
 Connects to the ground station's TCP telemetry stream (Wi-Fi AP ``RocketGS``,
-``192.168.71.1:5005``), parses each CSV line, and relays it to browsers as
-Server-Sent Events while serving ``index.html`` (and ``three.min.js``).
+``192.168.71.1:5005``) or reads its USB serial telemetry mirror, parses each
+CSV line, and relays it to browsers as Server-Sent Events while serving the
+built shadcn/ui dashboard from ``dist/`` (source in ``web/``).
 
 No third-party packages: Python 3.9+ standard library only.
 
@@ -32,8 +33,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-INDEX_HTML = ROOT / "index.html"
-THREE_JS = ROOT / "three.min.js"
+DIST_DIR = ROOT / "dist"                      # built shadcn/ui dashboard (web/ -> vite build)
+DIST_INDEX = DIST_DIR / "index.html"
+DIST_ASSETS = DIST_DIR / "assets"
+ASSET_MIME = {
+    "js": "text/javascript; charset=utf-8",
+    "css": "text/css; charset=utf-8",
+    "woff2": "font/woff2",
+    "svg": "image/svg+xml",
+    "png": "image/png",
+    "ico": "image/x-icon",
+    "json": "application/json",
+    "map": "application/json",
+}
 
 STATE_NAMES = ["IDLE", "ARMED", "BURN", "COAST", "DESCENT", "LANDED"]
 
@@ -774,9 +786,14 @@ def make_handler(hub: Hub, stop: threading.Event):
         def do_GET(self) -> None:  # noqa: N802 (http.server naming)
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                self._serve_file(INDEX_HTML, "text/html; charset=utf-8")
-            elif path == "/three.min.js":
-                self._serve_file(THREE_JS, "application/javascript; charset=utf-8")
+                self._serve_file(DIST_INDEX, "text/html; charset=utf-8")
+            elif path.startswith("/assets/"):
+                name = path[len("/assets/"):]
+                if not name or "/" in name or "\\" in name or ".." in name:
+                    self._send(404, b"not found\n", "text/plain; charset=utf-8")
+                    return
+                ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+                self._serve_file(DIST_ASSETS / name, ASSET_MIME.get(ext, "application/octet-stream"))
             elif path == "/events":
                 self._sse()
             elif path == "/healthz":
@@ -793,7 +810,7 @@ def make_handler(hub: Hub, stop: threading.Event):
             try:
                 body = file.read_bytes()
             except OSError:
-                self._send(500, f"{file.name} missing next to dashboard.py\n".encode(), "text/plain; charset=utf-8")
+                self._send(500, f"{file.name} missing (run `npm run build` in web/)\n".encode(), "text/plain; charset=utf-8")
                 return
             self._send(200, body, ctype)
 

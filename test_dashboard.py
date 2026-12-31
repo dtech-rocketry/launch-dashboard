@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -355,11 +356,19 @@ class HttpTests(unittest.TestCase):
                 except OSError:
                     time.sleep(0.2)
             self.assertIsNotNone(html, "server did not start")
-            self.assertIn("Launch Dashboard", html)
+            self.assertIn('id="root"', html)
 
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/three.min.js", timeout=3) as resp:
-                three_js = resp.read()
-            self.assertGreater(len(three_js), 100000, "three.min.js not served")
+            m_js = re.search(r'src="\./(assets/[^"]+\.js)"', html)
+            self.assertIsNotNone(m_js, "no built JS asset referenced in dist/index.html")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/{m_js.group(1)}", timeout=5) as resp:
+                js = resp.read()
+            self.assertGreater(len(js), 100000, "JS bundle not served")
+
+            m_css = re.search(r'href="\./(assets/[^"]+\.css)"', html)
+            self.assertIsNotNone(m_css, "no built CSS asset referenced in dist/index.html")
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/{m_css.group(1)}", timeout=5) as resp:
+                css = resp.read()
+            self.assertGreater(len(css), 1000, "CSS bundle not served")
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
                 health = json.loads(resp.read())

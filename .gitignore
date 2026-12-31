@@ -1,2 +1,6 @@
 __pycache__/
 *.pyc
+web/node_modules/
+*.log
+*.err
+telemetry-log.csv
