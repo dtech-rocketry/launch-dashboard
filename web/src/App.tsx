@@ -319,7 +319,7 @@ function eventTone(ev: EventItem): string {
 
 function EventLog({ snap }: { snap: DashboardSnapshot }) {
   return (
-    <Card className="flex min-h-0 flex-1 flex-col gap-0 rounded-xl py-0 ring-white/10">
+    <Card className="flex max-h-[430px] min-h-[240px] flex-col gap-0 rounded-xl py-0 ring-white/10 console:max-h-none console:min-h-0 console:flex-1">
       <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
         <SectionLabel>Event log</SectionLabel>
         <span className="font-mono text-[10px] text-neutral-500">
@@ -363,7 +363,7 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
   const ageS = snap.packets > 0 ? Math.max(0, (snap.wallNow - snap.lastPacketWall) / 1000) : null;
 
   return (
-    <section className="flex min-h-0 flex-col gap-3 lg:col-span-3">
+    <section className="col-span-12 flex flex-col gap-3 xl:col-span-3 console:min-h-0">
       <div className="grid shrink-0 grid-cols-2 gap-3">
         <Kpi
           label="Altitude"
@@ -435,7 +435,7 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
 
       <Separator className="bg-white/10" />
 
-      <div className="grid min-h-0 flex-1 grid-cols-2 grid-rows-3 gap-3">
+      <div className="grid grid-cols-2 gap-3 console:min-h-0 console:flex-1 console:grid-rows-3">
         <SensorCard
           title="IMU · accel"
           value={rec?.accel_g == null ? '—' : `${rec.accel_g >= 0 ? '+' : ''}${rec.accel_g.toFixed(2)}`}
@@ -449,7 +449,7 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
           }
         />
         <SensorCard
-          title="Baro · BME280"
+          title="Baro · BME"
           value={rec?.baro_m == null ? '—' : rec.baro_m.toFixed(2)}
           unit="m"
           flag={rec?.bme_ok === true ? 'OK' : rec?.bme_ok === false ? 'FAULTY' : 'NO DATA'}
@@ -510,7 +510,7 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
           }
         />
         <SensorCard
-          title="LoRa · SX1262"
+          title="LoRa link"
           value={rec?.rssi_dbm == null ? '—' : rec.rssi_dbm.toFixed(1)}
           unit="dBm"
           flag={
@@ -588,7 +588,7 @@ export default function App() {
       : 'Plug the XIAO ground station into USB and run dashboard.py --serial COM9 — or join the RocketGS Wi-Fi; the bridge retries and connects automatically.';
 
   return (
-    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-black text-neutral-100 lg:h-screen lg:overflow-hidden">
+    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-black text-neutral-100 console:h-screen console:overflow-hidden">
       <TopBar snap={snap} />
 
       {showStandby ? (
@@ -606,7 +606,7 @@ export default function App() {
 
       <main className="grid min-h-0 flex-1 grid-cols-12 gap-3 p-3">
         {/* LEFT */}
-        <section className="col-span-12 flex min-h-0 flex-col gap-3 lg:col-span-3">
+        <section className="col-span-12 flex flex-col gap-3 xl:col-span-3 console:min-h-0">
           <StateCard snap={snap} />
           <EventLog snap={snap} />
           <div className="flex shrink-0 items-center gap-2">
@@ -635,8 +635,8 @@ export default function App() {
         </section>
 
         {/* CENTER */}
-        <section className="col-span-12 flex min-h-0 flex-col gap-3 lg:col-span-6">
-          <Card className="relative flex min-h-[300px] flex-[1.08] flex-col gap-0 overflow-hidden rounded-xl py-0 ring-white/10">
+        <section className="col-span-12 flex flex-col gap-3 xl:col-span-6 console:min-h-0">
+          <Card className="relative flex h-[330px] flex-col gap-0 overflow-hidden rounded-xl py-0 ring-white/10 console:h-auto console:min-h-0 console:flex-[1.08]">
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
               <SectionLabel>Vehicle · 3D</SectionLabel>
               <span className="flex items-center gap-1.5 font-mono text-[10px] text-neutral-500">
@@ -648,7 +648,7 @@ export default function App() {
             </div>
           </Card>
 
-          <Card className="flex min-h-[220px] flex-1 flex-col gap-0 rounded-xl py-0 ring-white/10">
+          <Card className="flex h-[260px] flex-col gap-0 rounded-xl py-0 ring-white/10 console:h-auto console:min-h-0 console:flex-1">
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
               <SectionLabel>Altitude profile</SectionLabel>
               <span className="flex items-center gap-3 font-mono text-[10px] text-neutral-500">
@@ -668,7 +668,7 @@ export default function App() {
         <RightColumn snap={snap} />
       </main>
 
-      <footer className="hidden shrink-0 items-center justify-between border-t border-white/10 px-4 py-1.5 text-[10px] text-neutral-600 lg:flex">
+      <footer className="hidden shrink-0 items-center justify-between border-t border-white/10 px-4 py-1.5 text-[10px] text-neutral-600 console:flex">
         <span className="flex items-center gap-2 font-mono uppercase tracking-[0.14em]">
           <ShieldCheck className="size-3" /> DTech Rocketry · Launch Control
         </span>
