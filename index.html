@@ -165,6 +165,50 @@
 
   footer.page-foot { margin-top: 18px; color: var(--faint); font-size: 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
+  /* ---------- standby banner ---------- */
+  .standby { display: none; align-items: center; gap: 12px; margin-bottom: 16px; padding: 12px 16px; border-radius: 14px; border: 1px solid rgba(147, 197, 253, 0.35); background: rgba(30, 64, 130, 0.28); }
+  .standby.show { display: flex; }
+  .standby .dot { width: 10px; height: 10px; border-radius: 50%; background: #93c5fd; box-shadow: 0 0 12px #93c5fd; animation: pulse 1.2s ease-in-out infinite; flex: none; }
+  .standby b { display: block; font-size: 14px; }
+  .standby span { color: var(--muted); font-size: 12.5px; }
+  @keyframes pulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
+
+  /* ---------- left column + 3D rocket ---------- */
+  .main-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .rocket-card { display: flex; flex-direction: column; overflow: hidden; }
+  .rocket-view { position: relative; height: 360px; overflow: hidden;
+    background:
+      radial-gradient(120% 90% at 50% 0%, rgba(56, 189, 248, 0.12), transparent 60%),
+      radial-gradient(60% 40% at 50% 100%, rgba(56, 189, 248, 0.08), transparent 70%),
+      linear-gradient(180deg, #0a1226 0%, #080d1a 65%, #05080f 100%); }
+  .rocket-view canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+  .rocket-view canvas:active { cursor: grabbing; }
+  .rocket-fallback { position: absolute; inset: 0; display: none; place-items: center; color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
+  .rocket-badges { position: absolute; left: 14px; top: 12px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; }
+  .rocket-badge { font-size: 11px; letter-spacing: .06em; padding: 4px 9px; border-radius: 8px; background: rgba(7, 13, 26, .72); border: 1px solid var(--line); color: var(--muted); font-family: var(--mono); }
+  .rocket-badge b { color: var(--text); font-weight: 600; }
+  .rocket-hint { position: absolute; left: 14px; bottom: 10px; font-size: 11px; color: var(--faint); pointer-events: none; }
+  .rocket-ruler { position: absolute; right: 12px; top: 20px; bottom: 24px; width: 104px; pointer-events: none; }
+  .rocket-ruler .r-track { position: absolute; right: 5px; top: 0; bottom: 0; width: 3px; border-radius: 3px; background: rgba(148, 163, 184, 0.2); }
+  .rocket-ruler .r-tick { position: absolute; right: 17px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); transform: translateY(-50%); white-space: nowrap; }
+  .rocket-ruler .r-tick::after { content: ""; position: absolute; right: -12px; top: 50%; width: 8px; height: 1px; background: rgba(148, 163, 184, 0.45); }
+  .rocket-ruler .r-marker { position: absolute; right: 0; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 14px var(--accent); transform: translateY(-50%); transition: background .3s; }
+
+  /* ---------- live sensors ---------- */
+  .sensors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .sensor { padding: 13px 15px 12px; display: flex; flex-direction: column; gap: 3px; min-height: 112px; min-width: 0; }
+  .s-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .s-name { font-size: 10.5px; letter-spacing: .14em; font-weight: 800; color: var(--faint); text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s-flag { font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; padding: 2px 7px; border-radius: 6px; border: 1px solid var(--line); color: var(--faint); white-space: nowrap; }
+  .s-flag.ok { color: var(--good); border-color: rgba(52, 211, 153, .4); background: rgba(52, 211, 153, .1); }
+  .s-flag.warn { color: var(--warn); border-color: rgba(251, 191, 36, .4); background: rgba(251, 191, 36, .1); }
+  .s-flag.bad { color: var(--bad); border-color: rgba(251, 113, 133, .4); background: rgba(251, 113, 133, .1); }
+  .s-val { font-family: var(--mono); font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .s-val small { font-family: var(--sans); font-size: 12px; font-weight: 600; color: var(--muted); margin-left: 4px; }
+  .s-sub { font-size: 11.5px; color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+  .sensor .bar { height: 4px; border-radius: 99px; background: rgba(148, 163, 184, .14); overflow: hidden; margin: 4px 0 3px; }
+  .sensor .bar > i { display: block; height: 100%; width: 0; border-radius: 99px; background: linear-gradient(90deg, #fb7185, #fbbf24 45%, #34d399 85%); transition: width .25s; }
+
   /* ---------- responsive ---------- */
   @media (max-width: 1180px) {
     .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -172,18 +216,24 @@
     .rail { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
     .rail .actions { grid-column: 1 / -1; }
   }
+  @media (max-width: 900px) {
+    .sensors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   @media (max-width: 820px) {
     .app { padding: 14px 13px 28px; }
     .hero { grid-template-columns: 1fr; gap: 14px; padding: 18px; }
     .clock-box { margin-left: 0; text-align: left; }
     .rail { grid-template-columns: 1fr; }
     .stepper li { font-size: 9.5px; letter-spacing: .04em; }
+    .rocket-view { height: 300px; }
+    .rocket-hint { display: none; }
   }
   @media (max-width: 560px) {
     .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kpi .k-value { font-size: 26px; }
     .state-word { font-size: 46px; }
     .clock { font-size: 20px; }
+    .sensors { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -208,6 +258,13 @@
   </header>
 
   <div id="hint" class="hint"></div>
+  <div id="standby" class="standby" role="status">
+    <div class="dot" aria-hidden="true"></div>
+    <div>
+      <b id="standbyTitle">Waiting for the ground station…</b>
+      <span id="standbyText">Join the RocketGS Wi-Fi — the bridge reconnects automatically.</span>
+    </div>
+  </div>
 
   <section class="hero card" aria-live="polite">
     <div>
@@ -218,6 +275,7 @@
         <span class="chip">State for <b id="stateTime">0.0 s</b></span>
         <span class="chip">Packets <b id="packetCount">0</b></span>
         <span class="chip">Rate <b id="packetRate">—</b></span>
+        <span class="chip">FC uptime <b id="fcUptime">—</b></span>
       </div>
     </div>
     <ol id="stepper" class="stepper" aria-label="Flight phases">
@@ -266,23 +324,80 @@
   </section>
 
   <div class="grid">
-    <section class="card chart-card">
-      <div class="card-head">
-        <h2>Altitude profile</h2>
-        <span id="chartInfo" class="sub">altitude (m) vs mission time (s)</span>
-      </div>
-      <div class="chart-wrap">
-        <canvas id="chart" role="img" aria-label="Altitude over time chart"></canvas>
-        <div id="chartEmpty" class="chart-empty">
-          <div><b>No altitude samples yet</b>Waiting for telemetry from the ground station — or press “Demo flight”.</div>
+    <div class="main-col">
+      <section class="card rocket-card">
+        <div class="card-head">
+          <h2>Vehicle · 3D</h2>
+          <span id="rocketInfo" class="sub">live flight model · drag to orbit</span>
         </div>
-      </div>
-      <div class="chart-foot">
-        <span class="legend"><i></i> altitude</span>
-        <span class="legend apogee"><i></i> apogee</span>
-        <span id="chartRange"></span>
-      </div>
-    </section>
+        <div id="rocketView" class="rocket-view">
+          <canvas id="rocketCanvas" aria-label="3D rocket view"></canvas>
+          <div class="rocket-badges">
+            <span class="rocket-badge">ALT <b id="rAlt">0.0 m</b></span>
+            <span class="rocket-badge">APOGEE <b id="rApogee">—</b></span>
+          </div>
+          <div class="rocket-ruler" id="ruler" aria-hidden="true">
+            <div class="r-track"></div>
+            <div id="rTicks"></div>
+            <div class="r-marker" id="rMarker" style="top:100%"></div>
+          </div>
+          <div class="rocket-hint">airbrakes deploy in descent · engine light on burn</div>
+          <div id="rocketFallback" class="rocket-fallback">3D view needs WebGL (three.min.js next to index.html)</div>
+        </div>
+      </section>
+
+      <section class="card chart-card">
+        <div class="card-head">
+          <h2>Altitude profile</h2>
+          <span id="chartInfo" class="sub">altitude (m) vs mission time (s)</span>
+        </div>
+        <div class="chart-wrap">
+          <canvas id="chart" role="img" aria-label="Altitude over time chart"></canvas>
+          <div id="chartEmpty" class="chart-empty">
+            <div><b>No altitude samples yet</b>Waiting for telemetry from the ground station — or press “Demo flight”.</div>
+          </div>
+        </div>
+        <div class="chart-foot">
+          <span class="legend"><i></i> altitude</span>
+          <span class="legend apogee"><i></i> apogee</span>
+          <span id="chartRange"></span>
+        </div>
+      </section>
+
+      <section class="sensors" aria-label="Live sensors">
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">IMU · accelerometer</span><span id="sImuFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sImuVal">—</span><small>g</small></div>
+          <div id="sImuSub" class="s-sub">vertical axis · 1 g removed</div>
+        </div>
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">Barometer · BME280</span><span id="sBaroFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sBaroAlt">—</span><small>m</small></div>
+          <div id="sBaroSub" class="s-sub">pressure — · temperature —</div>
+        </div>
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">GPS · L76K</span><span id="sGpsFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sGpsFix">—</span><small id="sGpsUnit">fix</small></div>
+          <div id="sGpsSub" class="s-sub">satellites — used · — in view</div>
+        </div>
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">Power · AXP2101 PMU</span><span id="sPmuFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sPmuVal">—</span><small>V</small></div>
+          <div id="sPmuSub" class="s-sub">VBUS — · VSYS —</div>
+        </div>
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">LoRa link · SX1262</span><span id="sLinkFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sRssi">—</span><small>dBm</small></div>
+          <div class="bar" aria-hidden="true"><i id="sRssiBar"></i></div>
+          <div id="sSnrSub" class="s-sub">SNR — dB</div>
+        </div>
+        <div class="card sensor">
+          <div class="s-head"><span class="s-name">Encoder · DRV8838</span><span id="sEncFlag" class="s-flag">no data</span></div>
+          <div class="s-val"><span id="sEncVal">—</span><small>counts</small></div>
+          <div id="sEncSub" class="s-sub">motor idle</div>
+        </div>
+      </section>
+    </div>
 
     <aside class="rail">
       <section class="card summary">
@@ -314,6 +429,7 @@
   </footer>
 </div>
 
+<script src="three.min.js"></script>
 <script>
 (() => {
   'use strict';
@@ -330,6 +446,8 @@
     'Apogee passed — descending under parachute.',
     'Touchdown — flight complete.',
   ];
+  // Accent per flight state (matches the CSS body[data-state] palette).
+  const STATE_COLORS = ['#9fb2cb', '#fbbf24', '#ff7a45', '#38bdf8', '#a78bfa', '#34d399'];
   const G0 = 9.80665;
   const STALE_MS = 3000;
 
@@ -346,6 +464,7 @@
     lastWall: 0,
     lastStaleLogged: 0,
     uptime: null,
+    liftoffT: null,          // FC uptime at BURN entry -> mission T+ origin
     state: null,
     stateSince: null,
     stateName: null,
@@ -358,10 +477,12 @@
     lastAltSample: null,
     stale: false,
     demo: null,
+    rec: null,               // latest full telemetry record (for sensor panels)
   };
 
   const $ = (id) => document.getElementById(id);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let RV = null;   // 3D rocket view (initialised at boot when WebGL/three.js are available)
 
   /* ------------------------------------------------------------------ *
    *  Formatting helpers
@@ -377,6 +498,15 @@
   function fmtNum(v, digits) {
     if (v == null || !isFinite(v)) return '—';
     return Number(v).toFixed(digits);
+  }
+  function fmtUptime(sec) {
+    if (sec == null || !isFinite(sec)) return '—';
+    const s = Math.max(0, Math.floor(sec));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0')
+                 : String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
   }
   function fmtEventTime(sec) {
     if (sec == null || !isFinite(sec)) return '--:--';
@@ -488,6 +618,11 @@
       }
       this.vbat = Math.max(3.30, this.vbat - 0.0012 * dt);
       const pct = Math.round(clamp((this.vbat - 3.30) / (4.20 - 3.30), 0, 1) * 100);
+      // Live-sensor fields (deterministic wobble so the panels look alive).
+      const t = this.t;
+      const baro = this.alt + 0.12 * Math.sin(t * 2.1);
+      const press = 1013.25 * Math.pow(Math.max(0, 1 - baro / 44330), 5.25588) + 0.03 * Math.sin(t * 1.3);
+      const temp = 21.6 - 0.0065 * this.alt + 0.05 * Math.sin(t * 0.7);
       return {
         type: 'telemetry',
         t: Date.now(),
@@ -499,6 +634,24 @@
         peak_m: Math.round(this.peak * 100) / 100,
         accel_g: Math.round(this.accel * 1000) / 1000,
         uptime_s: Math.round(this.uptime * 100) / 100,
+        baro_m: Math.round(baro * 100) / 100,
+        temp_c: Math.round(temp * 100) / 100,
+        press_hpa: Math.round(press * 100) / 100,
+        gps_fix: 1,
+        gps_sats: 11,
+        gps_view: 15,
+        lat: 37.4852 + 0.00001 * Math.sin(t * 0.2),
+        lon: -122.227 + 0.00001 * Math.cos(t * 0.2),
+        gps_alt_m: Math.round((this.alt + 5.2 + 0.3 * Math.sin(t * 1.3)) * 100) / 100,
+        vsys_mv: 5020,
+        imu_ok: true,
+        bme_ok: true,
+        pmu_ok: true,
+        lora_ok: true,
+        enc_count: 0,
+        motor_on: false,
+        rssi_dbm: Math.round((-61.5 + 3.5 * Math.sin(t * 0.8)) * 10) / 10,
+        snr_db: Math.round((8.7 + 1.2 * Math.sin(t * 1.1)) * 100) / 100,
       };
     }
   }
@@ -538,6 +691,7 @@
     pill.className = 'pill ' + ({ gs: 'live', demo: 'demo', replay: 'wait', none: 'off' }[kind] || 'wait');
     pill.textContent = { gs: 'LIVE', demo: 'DEMO', replay: 'REPLAY', none: 'OFFLINE' }[kind] || 'WAITING';
     $('sourceDetail').textContent = detail || '';
+    updateStandby();
   }
   function setState(name, index) {
     $('stateWord').textContent = name;
@@ -548,15 +702,140 @@
       items[i].classList.toggle('active', i === index);
       items[i].classList.toggle('done', i < index);
     }
+    if (RV) RV.setAccent(STATE_COLORS[index] || '#9fb2cb');
   }
   function setBridgePill(state, detail) {
     S.bridgeState = state;
     if (S.localDemo) return;
-    if (state === 'connected') setSource(S.bridgeKind || 'gs', detail);
     S.bridgeDetail = detail || '';
+    if (state === 'connected') setSource(S.bridgeKind || 'gs', detail);
     else if (state === 'connecting') setSource('none', detail || 'connecting…');
     else if (state === 'finished') setSource('replay', detail || 'replay finished');
     else setSource('none', detail || 'disconnected');
+    updateStandby();
+  }
+
+  // Full-width standby banner: shown only while live ground-station mode is
+  // waiting for the network / first packet, so the page never looks broken.
+  function updateStandby() {
+    const el = $('standby');
+    if (!el) return;
+    let show = false, title = '', text = '';
+    if (!S.localDemo && /^https?:$/.test(location.protocol)) {
+      const kind = S.bridgeKind || 'gs';
+      if (kind === 'gs' && S.packets === 0) {
+        show = true;
+        if (S.bridgeState === 'connected') {
+          title = 'Ground station connected — waiting for LoRa telemetry';
+          text = 'The bridge is linked to 192.168.71.1:5005. Data appears the moment the flight computer broadcasts.';
+        } else {
+          title = 'Waiting for the ground station';
+          text = 'Join the RocketGS Wi-Fi on this laptop — the bridge retries 192.168.71.1:5005 every 2 s and connects automatically.';
+        }
+      }
+    }
+    el.classList.toggle('show', show);
+    if (show) { $('standbyTitle').textContent = title; $('standbyText').textContent = text; }
+  }
+
+  // Live sensor panels (IMU, barometer, GPS, PMU, LoRa link, encoder).
+  function setFlag(el, cls, text) {
+    el.className = 's-flag' + (cls ? ' ' + cls : '');
+    el.textContent = text;
+  }
+  function renderSensors() {
+    const r = S.rec;
+    const hasExt = !!(r && r.gps_fix != null);
+
+    // --- IMU / accelerometer
+    const accel = r && r.accel_g != null ? r.accel_g : null;
+    $('sImuVal').textContent = accel == null ? '—' : (accel >= 0 ? '+' : '') + accel.toFixed(2);
+    if (r && r.imu_ok === true) setFlag($('sImuFlag'), 'ok', 'OK');
+    else if (r && r.imu_ok === false) setFlag($('sImuFlag'), 'bad', 'FAULTY');
+    else setFlag($('sImuFlag'), '', 'no data');
+    $('sImuSub').textContent = (r && r.imu_ok === false)
+      ? 'QMI8658 not responding (WHO_AM_I 0x3E) — accel only from sim/bypass'
+      : 'vertical axis · 1 g removed';
+
+    // --- Barometer
+    const baro = r && r.baro_m != null ? r.baro_m : null;
+    $('sBaroAlt').textContent = baro == null ? '—' : baro.toFixed(2);
+    if (r && r.bme_ok === true) setFlag($('sBaroFlag'), 'ok', 'OK');
+    else if (r && r.bme_ok === false) setFlag($('sBaroFlag'), 'bad', 'FAULTY');
+    else setFlag($('sBaroFlag'), '', 'no data');
+    $('sBaroSub').textContent = baro == null ? 'pressure — · temperature —'
+      : (r.press_hpa != null ? r.press_hpa.toFixed(2) : '—') + ' hPa · '
+        + (r.temp_c != null ? r.temp_c.toFixed(2) : '—') + ' °C';
+
+    // --- GPS
+    const fix = r ? r.gps_fix : null;
+    if (fix == null) {
+      $('sGpsFix').textContent = '—'; $('sGpsUnit').textContent = 'fix';
+      setFlag($('sGpsFlag'), '', 'no data');
+      $('sGpsSub').textContent = 'satellites — used · — in view';
+    } else {
+      const fixLabel = fix === 0 ? 'NO FIX' : fix === 1 ? '3D FIX' : fix === 2 ? 'DGPS' : 'FIX ' + fix;
+      $('sGpsFix').textContent = fixLabel;
+      $('sGpsUnit').textContent = '';
+      const sats = r.gps_sats != null ? r.gps_sats : 0;
+      setFlag($('sGpsFlag'), fix > 0 ? 'ok' : 'warn', sats + ' sats');
+      let sub = 'satellites: ' + sats + ' used · ' + (r.gps_view != null ? r.gps_view : '—') + ' in view';
+      if (fix > 0 && r.lat != null && r.lon != null) {
+        sub += ' · alt ' + (r.gps_alt_m != null ? r.gps_alt_m.toFixed(1) + ' m' : '—');
+        $('sGpsSub').innerHTML = '';
+        $('sGpsSub').append(sub, document.createElement('br'),
+          r.lat.toFixed(5) + '°, ' + r.lon.toFixed(5) + '°');
+      } else {
+        $('sGpsSub').textContent = sub;
+      }
+    }
+
+    // --- PMU / power
+    if (!r) {
+      $('sPmuVal').textContent = '—';
+      $('sPmuSub').textContent = 'VBUS — · VSYS —';
+      setFlag($('sPmuFlag'), '', 'no data');
+    } else {
+      const hasBatt = r.battery_mv > 100;
+      $('sPmuVal').textContent = hasBatt ? (r.battery_mv / 1000).toFixed(2) : (r.vbus_mv / 1000).toFixed(2);
+      let sub = 'VBUS ' + (r.vbus_mv / 1000).toFixed(2) + ' V';
+      if (r.vsys_mv != null) sub += ' · VSYS ' + (r.vsys_mv / 1000).toFixed(2) + ' V';
+      sub = hasBatt ? ('battery · ' + (r.battery_percent != null ? r.battery_percent + '% · ' : '') + sub)
+                    : ('USB powered · no battery · ' + sub);
+      $('sPmuSub').textContent = sub;
+      if (r.pmu_ok === true) setFlag($('sPmuFlag'), 'ok', 'OK');
+      else if (r.pmu_ok === false) setFlag($('sPmuFlag'), 'bad', 'FAULTY');
+      else setFlag($('sPmuFlag'), '', 'no data');
+    }
+
+    // --- LoRa link (GS-side SX1262 RSSI/SNR)
+    const rssi = r && r.rssi_dbm != null ? r.rssi_dbm : null;
+    if (rssi == null) {
+      $('sRssi').textContent = '—';
+      $('sRssiBar').style.width = '0%';
+      $('sSnrSub').textContent = 'SNR — dB';
+      setFlag($('sLinkFlag'), '', 'no data');
+    } else {
+      $('sRssi').textContent = rssi.toFixed(1);
+      $('sRssiBar').style.width = clamp((rssi + 125) / 95 * 100, 4, 100).toFixed(0) + '%';
+      $('sSnrSub').textContent = 'SNR ' + (r.snr_db != null ? r.snr_db.toFixed(2) + ' dB' : '— dB')
+        + ' · ' + S.packets + ' packets · downlink';
+      if (rssi > -100) setFlag($('sLinkFlag'), 'ok', 'GOOD');
+      else if (rssi > -115) setFlag($('sLinkFlag'), 'warn', 'WEAK');
+      else setFlag($('sLinkFlag'), 'bad', 'BAD');
+    }
+
+    // --- Encoder / motor
+    const enc = r ? r.enc_count : null;
+    $('sEncVal').textContent = enc == null ? '—' : String(enc);
+    if (enc == null) {
+      setFlag($('sEncFlag'), '', 'no data');
+      $('sEncSub').textContent = 'motor idle';
+    } else {
+      const motor = r.motor_on === true;
+      setFlag($('sEncFlag'), motor ? 'warn' : '', motor ? 'RUNNING' : 'IDLE');
+      $('sEncSub').textContent = motor ? 'motor running (DRV8838 EN high)' : 'motor idle · DRV8838 EN low';
+    }
   }
 
   /* ------------------------------------------------------------------ *
@@ -570,12 +849,14 @@
     S.uptime = null;
     S.state = null;
     S.stateSince = null;
+    S.liftoffT = null;
     S.peak = 0;
     S.maxAlt = 0; S.maxVel = 0; S.maxAccel = 0; S.minBatt = null;
     S.velEma = null;
     S.lastAltSample = null;
     S.stale = false;
     S.lastStaleLogged = 0;
+    S.rec = null;
     if (clearEvents) { S.events = []; renderLog(); }
     setState('IDLE', 0);
     renderAll();
@@ -636,6 +917,13 @@
       if (prev === 2 && st === 3) logEvent('Max vertical speed ≈ ' + S.maxVel.toFixed(1) + ' m/s', '', missionT);
     }
 
+    // Mission clock: T+ 00:00 at liftoff (ARMED -> BURN); cleared on IDLE reset.
+    if (st === 2 && S.liftoffT == null) {
+      S.liftoffT = missionT;
+      logEvent('Mission clock started (liftoff)', '', missionT);
+    }
+    if (st === 0) S.liftoffT = null;
+
     // Altitude-derived values
     if (rec.alt_m != null && isFinite(rec.alt_m)) {
       const alt = Number(rec.alt_m);
@@ -677,6 +965,8 @@
     });
     if (S.history.length > 20000) S.history.splice(0, S.history.length - 20000);
 
+    S.rec = rec;
+    if (S.packets === 1) updateStandby();
     renderAll();
   }
 
@@ -686,7 +976,9 @@
     const stateT = (S.uptime != null && S.stateSince != null) ? Math.max(0, S.uptime - S.stateSince) : null;
     $('stateTime').textContent = stateT == null ? '0.0 s' : stateT.toFixed(1) + ' s';
     $('packetCount').textContent = String(S.packets);
-    $('missionClock').textContent = fmtClock(S.uptime);
+    const clockSec = S.uptime == null ? null : (S.liftoffT != null ? Math.max(0, S.uptime - S.liftoffT) : 0);
+    $('missionClock').textContent = fmtClock(clockSec);
+    $('fcUptime').textContent = fmtUptime(S.uptime);
 
     // Rate (last 20 arrivals)
     const rate = computeRate();
@@ -746,6 +1038,11 @@
     $('sMaxVel').textContent = S.maxVel > 0 ? S.maxVel.toFixed(1) + ' m/s' : '—';
     $('sMaxAccel').textContent = S.maxAccel > 0 ? S.maxAccel.toFixed(2) + ' g' : '—';
     $('sMinBatt').textContent = S.minBatt != null ? S.minBatt.toFixed(2) + ' V' : '—';
+
+    // 3D rocket badges + live sensor panels
+    $('rAlt').textContent = hasAlt ? fmtNum(S.samples.length ? S.samples[S.samples.length - 1].alt : last.alt_m, 1) + ' m' : '\u2014';
+    $('rApogee').textContent = apogee == null ? '\u2014' : fmtNum(apogee, 1) + ' m';
+    renderSensors();
 
     // Chart state
     const hasSamples = S.samples.length > 0;
@@ -1021,8 +1318,226 @@
   }, 500);
 
   /* ------------------------------------------------------------------ *
+   *  3D rocket view (three.js r124, procedural model, no STL needed)
+   * ------------------------------------------------------------------ */
+  function initRocketView() {
+    const view = $('rocketView'), canvas = $('rocketCanvas');
+    if (!window.THREE) {
+      const fb = $('rocketFallback'); if (fb) fb.style.display = 'grid';
+      return null;
+    }
+    const THREE = window.THREE;
+    let renderer, scene, camera, rocket, flame, flameInner, glow, chute, bandMat;
+    const flaps = [];
+    const ASCENT = 6.7, ROCKET_SCALE = 0.62;
+    const target = new THREE.Vector3(0, 5.7, 0);
+    let camYaw = 0.42, camPitch = 0.14, camDist = 1.0;
+    let altDisp = 0, deploy = 0, spin = 0;
+    let rulerMax = 0;
+    let W = 1, H = 1;
+
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    } catch (err) {
+      const fb = $('rocketFallback'); if (fb) fb.style.display = 'grid';
+      return null;
+    }
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    if ('outputEncoding' in renderer) renderer.outputEncoding = THREE.sRGBEncoding;
+
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150);
+
+    scene.add(new THREE.HemisphereLight(0x9fc2ff, 0x141c2e, 0.85));
+    const key = new THREE.DirectionalLight(0xffffff, 1.05); key.position.set(7, 14, 10); scene.add(key);
+    const rim = new THREE.DirectionalLight(0x4da3ff, 0.55); rim.position.set(-9, 5, -7); scene.add(rim);
+
+    // Stars (static backdrop)
+    const starPos = [];
+    for (let i = 0; i < 260; i++) starPos.push((Math.random() - 0.5) * 80, Math.random() * 36 - 2, -Math.random() * 45 - 12);
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xbfd3ff, size: 0.24, transparent: true, opacity: 0.8, depthWrite: false })));
+
+    // Pad + accent ring
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.5, 0.22, 44),
+      new THREE.MeshStandardMaterial({ color: 0x1b2740, metalness: 0.5, roughness: 0.6 }));
+    pad.position.y = -0.11; scene.add(pad);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.95, 0.045, 10, 64),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 }));
+    ring.rotation.x = Math.PI / 2; ring.position.y = 0.02; scene.add(ring);
+
+    // Rocket group (origin at nozzle bottom, local units before ROCKET_SCALE)
+    rocket = new THREE.Group();
+    rocket.scale.setScalar(ROCKET_SCALE);
+    scene.add(rocket);
+
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0xe8edf6, metalness: 0.45, roughness: 0.3 });
+    const noseMat = new THREE.MeshStandardMaterial({ color: 0xff7a45, metalness: 0.35, roughness: 0.4 });
+    const finMat = new THREE.MeshStandardMaterial({ color: 0x8fa3bf, metalness: 0.55, roughness: 0.38 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x2a3648, metalness: 0.8, roughness: 0.35 });
+    bandMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.65, metalness: 0.3, roughness: 0.4 });
+
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 4.8, 40), hullMat); body.position.y = 2.9;
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.7, 40), noseMat); nose.position.y = 6.05;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.565, 0.565, 0.22, 40, 1, true), bandMat); band.position.y = 4.95;
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.44, 0.5, 24), darkMat); nozzle.position.y = 0.27;
+    rocket.add(body, nose, band, nozzle);
+
+    // 4 swept fins
+    const finShape = new THREE.Shape();
+    finShape.moveTo(0.5, 0.35); finShape.lineTo(1.32, 0.02); finShape.lineTo(1.32, 0.42); finShape.lineTo(0.5, 1.65); finShape.lineTo(0.5, 0.35);
+    const finGeo = new THREE.ExtrudeGeometry(finShape, { depth: 0.07, bevelEnabled: false });
+    finGeo.translate(0, 0, -0.035);
+    for (let i = 0; i < 4; i++) {
+      const fin = new THREE.Mesh(finGeo, finMat);
+      fin.rotation.y = i * Math.PI / 2 + Math.PI / 4;
+      rocket.add(fin);
+    }
+
+    // 4 airbrake flaps on vertical hinges (stowed flush, deploy outward in descent)
+    const flapGeo = new THREE.BoxGeometry(0.62, 0.78, 0.06);
+    const flapMat = new THREE.MeshStandardMaterial({ color: 0xffb066, metalness: 0.35, roughness: 0.45, emissive: 0x3a1a00, emissiveIntensity: 0.45 });
+    for (let i = 0; i < 4; i++) {
+      const a = i * Math.PI / 2;
+      const hinge = new THREE.Group();
+      hinge.position.set(Math.cos(a) * 0.56, 3.75, Math.sin(a) * 0.56);
+      hinge.userData.baseAngle = a;
+      const panel = new THREE.Mesh(flapGeo, flapMat);
+      panel.position.set(0.31, 0, 0);
+      hinge.add(panel);
+      rocket.add(hinge);
+      flaps.push(hinge);
+    }
+
+    // Engine flame + light
+    flame = new THREE.Mesh(new THREE.ConeGeometry(0.36, 1.8, 20, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xff8c3a, transparent: true, opacity: 0.85, depthWrite: false }));
+    flame.rotation.x = Math.PI; flame.position.y = -0.55; flame.visible = false;
+    flameInner = new THREE.Mesh(new THREE.ConeGeometry(0.2, 1.15, 16, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfff0b0, transparent: true, opacity: 0.95, depthWrite: false }));
+    flameInner.rotation.x = Math.PI; flameInner.position.y = -0.35; flameInner.visible = false;
+    glow = new THREE.PointLight(0xffa64d, 0, 10); glow.position.set(0, -0.8, 0);
+    rocket.add(flame, flameInner, glow);
+
+    // Parachute (shown in DESCENT): canopy above the nose + 8 risers
+    chute = new THREE.Group();
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.75, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42),
+      new THREE.MeshStandardMaterial({ color: 0xff7a45, roughness: 0.75, metalness: 0.05, side: THREE.DoubleSide, emissive: 0x2a0d00, emissiveIntensity: 0.6 }));
+    canopy.position.y = 9.9;
+    chute.add(canopy);
+    const riserPts = [];
+    const rr = 1.75 * Math.sin(Math.PI * 0.42);
+    const ry = 9.9 + 1.75 * Math.cos(Math.PI * 0.42);
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2;
+      riserPts.push(new THREE.Vector3(Math.cos(a) * rr, ry, Math.sin(a) * rr), new THREE.Vector3(0, 6.82, 0));
+    }
+    chute.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(riserPts),
+      new THREE.LineBasicMaterial({ color: 0xcbd5e1, transparent: true, opacity: 0.65 })));
+    chute.visible = false;
+    rocket.add(chute);
+
+    function placeCamera() {
+      const r = 17.2 * camDist;
+      const y = Math.sin(camPitch) * r;
+      const h = Math.cos(camPitch) * r;
+      camera.position.set(target.x + Math.sin(camYaw) * h, target.y + y, target.z + Math.cos(camYaw) * h);
+      camera.lookAt(target);
+    }
+    function resize() {
+      const rect = view.getBoundingClientRect();
+      if (rect.width < 10 || rect.height < 10) return;
+      W = rect.width; H = rect.height;
+      renderer.setSize(W, H, false);
+      camera.aspect = W / H; camera.updateProjectionMatrix();
+      placeCamera();
+    }
+    resize();
+    if (window.ResizeObserver) new ResizeObserver(resize).observe(view);
+    window.addEventListener('resize', resize);
+    placeCamera();
+
+    // Drag to orbit
+    let dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; try { canvas.setPointerCapture(e.pointerId); } catch (_) {} });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      camYaw -= (e.clientX - lastX) * 0.008;
+      camPitch = clamp(camPitch + (e.clientY - lastY) * 0.006, -0.12, 0.7);
+      lastX = e.clientX; lastY = e.clientY;
+      placeCamera();
+    });
+    const endDrag = () => { dragging = false; };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+
+    function rocketYMax() {
+      const data = Math.max(S.peak, S.maxAlt, 20);
+      return niceMax(data * 1.12, 4);
+    }
+    function updateRuler(max) {
+      rulerMax = max;
+      const ticks = $('rTicks');
+      if (!ticks) return;
+      let html = '';
+      for (let i = 0; i <= 4; i++) {
+        const frac = i / 4;
+        html += '<div class="r-tick" style="top:' + ((1 - frac) * 100).toFixed(2) + '%">' + Math.round(max * frac) + ' m</div>';
+      }
+      ticks.innerHTML = html;
+    }
+
+    let lastT = performance.now();
+    function frame(now) {
+      requestAnimationFrame(frame);
+      const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000)); lastT = now;
+      if (document.hidden || W < 10) return;
+
+      const state = S.state || 0;
+      const alt = S.samples.length ? S.samples[S.samples.length - 1].alt : 0;
+      const yMax = rocketYMax();
+      if (Math.abs(yMax - rulerMax) > 1e-6) updateRuler(yMax);
+      const targetAlt = clamp(alt / yMax, 0, 1) * ASCENT;
+      altDisp += (targetAlt - altDisp) * Math.min(1, dt * 3.5);
+      const depTarget = state === 4 ? 1 : (state === 3 ? 0.12 : 0);
+      deploy += (depTarget - deploy) * Math.min(1, dt * 4);
+      spin += dt * 0.3;
+      rocket.rotation.y = spin;
+      rocket.position.y = altDisp;
+      const burning = state === 2;
+      const flick = 0.84 + 0.22 * Math.sin(now * 0.031) + 0.08 * Math.sin(now * 0.073);
+      flame.visible = burning; flameInner.visible = burning;
+      if (burning) {
+        flame.scale.set(flick, 0.72 + 0.42 * flick, flick);
+        flameInner.scale.set(flick, 0.9 + 0.25 * flick, flick);
+      }
+      glow.intensity = burning ? 2.6 * flick : 0;
+      rocket.position.x = burning ? Math.sin(now * 0.05) * 0.025 : 0;
+      for (const h of flaps) h.rotation.y = -h.userData.baseAngle - (1 - deploy) * Math.PI / 2;
+      chute.visible = state === 4;
+      rocket.rotation.z = state === 4 ? Math.sin(now * 0.002) * 0.07 : 0;
+
+      $('rMarker').style.top = (100 - clamp(alt / yMax, 0, 1) * 100).toFixed(2) + '%';
+      renderer.render(scene, camera);
+    }
+    requestAnimationFrame(frame);
+
+    return {
+      setAccent(hex) {
+        try {
+          bandMat.color.set(hex); bandMat.emissive.set(hex);
+          ring.material.color.set(hex);
+        } catch (_) {}
+      },
+      resize,
+    };
+  }
+
+  /* ------------------------------------------------------------------ *
    *  Boot
    * ------------------------------------------------------------------ */
+  RV = initRocketView();
   const isFile = location.protocol === 'file:';
   if (isFile) {
     S.bridgeKind = 'none';

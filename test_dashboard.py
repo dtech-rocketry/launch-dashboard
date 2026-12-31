@@ -54,6 +54,82 @@ class ParseTests(unittest.TestCase):
         self.assertAlmostEqual(rec["peak_m"], 121.20)
         self.assertAlmostEqual(rec["accel_g"], 0.012)
         self.assertAlmostEqual(rec["uptime_s"], 42.75)
+        self.assertIsNone(rec["baro_m"])
+        self.assertIsNone(rec["rssi_dbm"])
+
+    FULL_LINE = (
+        "0,0,5070,-1,0.00,0.00,0.000,31,0.25,18.49,992.02,1,9,8,"
+        "37.4628296,-122.2584305,130.0,5090,0,1,1,1,0,0,-13.0,13.75"
+    )
+
+    def test_full_26_column_line(self):
+        rec = dashboard.parse_telemetry_line(self.FULL_LINE)
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["flight_state"], 0)
+        self.assertEqual(rec["vbus_mv"], 5070)
+        self.assertIsNone(rec["battery_percent"])
+        self.assertAlmostEqual(rec["uptime_s"], 31.0)
+        self.assertAlmostEqual(rec["baro_m"], 0.25)
+        self.assertAlmostEqual(rec["temp_c"], 18.49)
+        self.assertAlmostEqual(rec["press_hpa"], 992.02)
+        self.assertEqual(rec["gps_fix"], 1)
+        self.assertEqual(rec["gps_sats"], 9)
+        self.assertEqual(rec["gps_view"], 8)
+        self.assertAlmostEqual(rec["lat"], 37.4628296)
+        self.assertAlmostEqual(rec["lon"], -122.2584305)
+        self.assertAlmostEqual(rec["gps_alt_m"], 130.0)
+        self.assertEqual(rec["vsys_mv"], 5090)
+        self.assertIs(rec["imu_ok"], False)
+        self.assertIs(rec["bme_ok"], True)
+        self.assertIs(rec["pmu_ok"], True)
+        self.assertIs(rec["lora_ok"], True)
+        self.assertEqual(rec["enc_count"], 0)
+        self.assertIs(rec["motor_on"], False)
+        self.assertAlmostEqual(rec["rssi_dbm"], -13.0)
+        self.assertAlmostEqual(rec["snr_db"], 13.75)
+
+    def test_binary_with_link_6_column_line(self):
+        rec = dashboard.parse_telemetry_line("2,4100,5000,95,-72.5,8.25")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["flight_state"], 2)
+        self.assertEqual(rec["battery_percent"], 95)
+        self.assertIsNone(rec["alt_m"])
+        self.assertAlmostEqual(rec["rssi_dbm"], -72.5)
+        self.assertAlmostEqual(rec["snr_db"], 8.25)
+
+    def test_short_ascii_with_link_10_column_line(self):
+        rec = dashboard.parse_telemetry_line("3,4100,0,95,120.55,121.20,0.012,42.75,-80.0,5.5")
+        self.assertIsNotNone(rec)
+        self.assertAlmostEqual(rec["alt_m"], 120.55)
+        self.assertAlmostEqual(rec["uptime_s"], 42.75)
+        self.assertAlmostEqual(rec["rssi_dbm"], -80.0)
+        self.assertAlmostEqual(rec["snr_db"], 5.5)
+        self.assertIsNone(rec["baro_m"])
+
+    def test_full_line_round_trip(self):
+        rec = dashboard.parse_telemetry_line(self.FULL_LINE)
+        line = dashboard.telemetry_to_csv(rec)
+        rec2 = dashboard.parse_telemetry_line(line.strip())
+        self.assertIsNotNone(rec2)
+        for key in ("flight_state", "vbus_mv", "gps_fix", "gps_sats", "vsys_mv", "enc_count"):
+            self.assertEqual(rec[key], rec2[key], key)
+        self.assertAlmostEqual(rec["lat"], rec2["lat"], places=6)
+        self.assertAlmostEqual(rec["rssi_dbm"], rec2["rssi_dbm"])
+        self.assertAlmostEqual(rec["baro_m"], rec2["baro_m"])
+
+    def test_record_log_round_trip_full(self):
+        rec = dashboard.parse_telemetry_line(self.FULL_LINE)
+        row = dashboard.record_to_log_line(rec)
+        self.assertEqual(len(row.strip().split(",")), 26)
+        back = dashboard.parse_log_line(row)
+        self.assertEqual(back["gps_fix"], 1)
+        self.assertEqual(back["gps_sats"], 9)
+        self.assertAlmostEqual(back["temp_c"], 18.49)
+        self.assertAlmostEqual(back["lat"], 37.4628296, places=6)
+        self.assertIs(back["imu_ok"], False)
+        self.assertIs(back["bme_ok"], True)
+        self.assertAlmostEqual(back["rssi_dbm"], -13.0)
+        self.assertAlmostEqual(back["snr_db"], 13.75)
 
     def test_rejects_garbage(self):
         for line in ["", "   ", "hello world", "0,1,2", "9,0,0,0", "x,1,2,3", "nan,0,0,0"]:
@@ -112,8 +188,19 @@ class DemoFlightTests(unittest.TestCase):
         self.assertAlmostEqual(max_alt, 152.0, delta=6.0)
         self.assertGreater(max_accel, 2.5)
         # telemetry record shape
-        self.assertEqual(set(rec), {"type", "t", "flight_state", "battery_mv", "vbus_mv",
-                                    "battery_percent", "alt_m", "peak_m", "accel_g", "uptime_s"})
+        expected_keys = {
+            "type", "t", "flight_state", "battery_mv", "vbus_mv", "battery_percent",
+            "alt_m", "peak_m", "accel_g", "uptime_s", "baro_m", "temp_c", "press_hpa",
+            "gps_fix", "gps_sats", "gps_view", "lat", "lon", "gps_alt_m", "vsys_mv",
+            "imu_ok", "bme_ok", "pmu_ok", "lora_ok", "enc_count", "motor_on",
+            "rssi_dbm", "snr_db",
+        }
+        self.assertEqual(set(rec), expected_keys)
+        self.assertEqual(rec["gps_fix"], 1)
+        self.assertGreater(rec["gps_sats"], 0)
+        self.assertLess(rec["rssi_dbm"], 0)
+        self.assertGreater(rec["temp_c"], 0)
+        self.assertGreater(rec["press_hpa"], 900)
 
     def test_loops_back_to_idle(self):
         flight = dashboard.DemoFlight()
@@ -220,9 +307,9 @@ class SourceTests(unittest.TestCase):
             path = Path(td) / "flight.csv"
             path.write_text(
                 dashboard.CSV_HEADER
-                + "1.0,0,4000,0,90,0.0,0.0,0.00\n"
-                + "1.2,1,4000,0,90,0.5,0.5,0.10\n"
-                + "1.4,2,3990,0,89,3.0,3.0,2.50\n",
+                + ",0,4000,0,90,0.0,0.0,0.00,0.10,21.50,1013.00,0,0,0,0.0,0.0,0.0,5000,1,1,1,1,0,0,-70.0,9.00\n"
+                + ",1,4000,0,90,0.5,0.5,0.10,0.40,21.50,1012.90,1,8,12,37.4852,-122.2270,5.7,5000,1,1,1,1,0,0,-71.5,8.50\n"
+                + ",2,3990,0,89,3.0,3.0,2.50,2.90,21.40,1012.90,1,9,12,37.4852,-122.2270,8.2,5000,1,1,1,1,0,0,-72.0,8.25\n",
                 encoding="utf-8",
             )
             hub = dashboard.Hub()
@@ -269,6 +356,10 @@ class HttpTests(unittest.TestCase):
                     time.sleep(0.2)
             self.assertIsNotNone(html, "server did not start")
             self.assertIn("Launch Dashboard", html)
+
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/three.min.js", timeout=3) as resp:
+                three_js = resp.read()
+            self.assertGreater(len(three_js), 100000, "three.min.js not served")
 
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
                 health = json.loads(resp.read())

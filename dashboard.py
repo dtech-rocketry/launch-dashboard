@@ -3,7 +3,7 @@
 
 Connects to the ground station's TCP telemetry stream (Wi-Fi AP ``RocketGS``,
 ``192.168.71.1:5005``), parses each CSV line, and relays it to browsers as
-Server-Sent Events while serving ``index.html``.
+Server-Sent Events while serving ``index.html`` (and ``three.min.js``).
 
 No third-party packages: Python 3.9+ standard library only.
 
@@ -33,14 +33,42 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 INDEX_HTML = ROOT / "index.html"
+THREE_JS = ROOT / "three.min.js"
 
 STATE_NAMES = ["IDLE", "ARMED", "BURN", "COAST", "DESCENT", "LANDED"]
 
 # Recorded / replayed CSV file header (files written by --record include it).
 CSV_HEADER = (
-    "uptime_s,flight_state,battery_mv,vbus_mv,battery_percent,"
-    "alt_m,peak_m,accel_g\n"
+    "uptime_s,flight_state,battery_mv,vbus_mv,battery_percent,alt_m,peak_m,accel_g,"
+    "baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,vsys_mv,"
+    "imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on,rssi_dbm,snr_db\n"
 )
+
+# Optional per-record keys carried through the telemetry JSON (None = absent).
+SENSOR_KEYS = (
+    "baro_m", "temp_c", "press_hpa", "gps_fix", "gps_sats", "gps_view",
+    "lat", "lon", "gps_alt_m", "vsys_mv", "imu_ok", "bme_ok", "pmu_ok",
+    "lora_ok", "enc_count", "motor_on",
+)
+LINK_KEYS = ("rssi_dbm", "snr_db")
+
+
+def _blank_record(now_ms: int) -> dict:
+    rec: dict = {
+        "type": "telemetry",
+        "t": now_ms,
+        "flight_state": 0,
+        "battery_mv": 0,
+        "vbus_mv": 0,
+        "battery_percent": None,
+        "alt_m": None,
+        "peak_m": None,
+        "accel_g": None,
+        "uptime_s": None,
+    }
+    for key in SENSOR_KEYS + LINK_KEYS:
+        rec[key] = None
+    return rec
 
 
 # --------------------------------------------------------------------------
@@ -49,14 +77,15 @@ CSV_HEADER = (
 def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     """Parse one ground-station CSV line into a dashboard telemetry record.
 
-    Base format (documented in the ground-station README)::
+    The ground station emits newline-terminated CSV with these layouts:
 
-        flight_state,battery_mv,vbus_mv,battery_percent
-
-    Optional trailing columns (present for the Arduino flight computer's
-    ASCII ``FC,...`` telemetry, absent for the binary packet)::
-
-        ...,alt_m,peak_m,accel_g,uptime_s
+    * 4 columns  : ``flight_state,battery_mv,vbus_mv,battery_percent``
+    * 6 columns  : 4 + ``rssi_dbm,snr_db``  (6-byte binary packet + GS link metrics)
+    * 8 columns  : 4 + ``alt_m,peak_m,accel_g,uptime_s``  (older short ASCII, no link)
+    * 10 columns : 8 + ``rssi_dbm,snr_db``  (short ASCII + link metrics)
+    * 26 columns : 4 + ``alt_m,peak_m,accel_g,uptime_s`` + 16 live-sensor columns
+      (``baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,
+      vsys_mv,imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on``) + ``rssi_dbm,snr_db``
 
     Returns ``None`` for malformed lines so callers can safely ignore noise.
     """
@@ -66,7 +95,8 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     if not text or text.startswith("#") or text.startswith("uptime_s,"):
         return None
     parts = [p.strip() for p in text.split(",")]
-    if len(parts) < 4:
+    n = len(parts)
+    if n < 4:
         return None
     try:
         flight_state = int(round(float(parts[0])))
@@ -78,32 +108,86 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     if not 0 <= flight_state <= 5:
         return None
 
-    rec: dict = {
-        "type": "telemetry",
-        "t": now_ms,
-        "flight_state": flight_state,
-        "battery_mv": battery_mv,
-        "vbus_mv": vbus_mv,
-        "battery_percent": pct if 0 <= pct <= 100 else None,
-        "alt_m": None,
-        "peak_m": None,
-        "accel_g": None,
-        "uptime_s": None,
-    }
-    if len(parts) >= 8:
+    rec = _blank_record(now_ms)
+    rec["flight_state"] = flight_state
+    rec["battery_mv"] = battery_mv
+    rec["vbus_mv"] = vbus_mv
+    rec["battery_percent"] = pct if 0 <= pct <= 100 else None
+
+    def as_float(s: str) -> float | None:
         try:
-            alt_m = float(parts[4])
-            peak_m = float(parts[5])
-            accel_g = float(parts[6])
-            uptime_s = float(parts[7])
+            v = float(s)
         except ValueError:
-            return rec
-        if all(math.isfinite(v) for v in (alt_m, peak_m, accel_g, uptime_s)):
-            rec["alt_m"] = round(alt_m, 2)
-            rec["peak_m"] = round(peak_m, 2)
-            rec["accel_g"] = round(accel_g, 3)
-            rec["uptime_s"] = round(uptime_s, 2)
-    return rec
+            return None
+        return v if math.isfinite(v) else None
+
+    def as_int(s: str) -> int | None:
+        v = as_float(s)
+        return None if v is None else int(round(v))
+
+    def as_flag(s: str) -> bool | None:
+        v = as_int(s)
+        return None if v is None else bool(v)
+
+    def parse_core(start: int) -> None:
+        alt = as_float(parts[start])
+        peak = as_float(parts[start + 1])
+        accel = as_float(parts[start + 2])
+        uptime = as_float(parts[start + 3])
+        if alt is not None:
+            rec["alt_m"] = round(alt, 2)
+        if peak is not None:
+            rec["peak_m"] = round(peak, 2)
+        if accel is not None:
+            rec["accel_g"] = round(accel, 3)
+        if uptime is not None:
+            rec["uptime_s"] = round(uptime, 2)
+
+    def parse_link(start: int) -> None:
+        rssi = as_float(parts[start])
+        snr = as_float(parts[start + 1])
+        if rssi is not None:
+            rec["rssi_dbm"] = round(rssi, 1)
+        if snr is not None:
+            rec["snr_db"] = round(snr, 2)
+
+    if n == 4:
+        return rec
+    if n == 6:
+        parse_link(4)
+        return rec
+    if n == 8:
+        parse_core(4)
+        return rec
+    if n == 10:
+        parse_core(4)
+        parse_link(8)
+        return rec
+    if n >= 26:
+        parse_core(4)
+        i = 8
+        rec["baro_m"] = as_float(parts[i]) if as_float(parts[i]) is None else round(as_float(parts[i]), 2)
+        rec["temp_c"] = as_float(parts[i + 1]) if as_float(parts[i + 1]) is None else round(as_float(parts[i + 1]), 2)
+        rec["press_hpa"] = as_float(parts[i + 2]) if as_float(parts[i + 2]) is None else round(as_float(parts[i + 2]), 2)
+        rec["gps_fix"] = as_int(parts[i + 3])
+        rec["gps_sats"] = as_int(parts[i + 4])
+        rec["gps_view"] = as_int(parts[i + 5])
+        lat = as_float(parts[i + 6])
+        lon = as_float(parts[i + 7])
+        galt = as_float(parts[i + 8])
+        rec["lat"] = None if lat is None else round(lat, 7)
+        rec["lon"] = None if lon is None else round(lon, 7)
+        rec["gps_alt_m"] = None if galt is None else round(galt, 2)
+        rec["vsys_mv"] = as_int(parts[i + 9])
+        rec["imu_ok"] = as_flag(parts[i + 10])
+        rec["bme_ok"] = as_flag(parts[i + 11])
+        rec["pmu_ok"] = as_flag(parts[i + 12])
+        rec["lora_ok"] = as_flag(parts[i + 13])
+        rec["enc_count"] = as_int(parts[i + 14])
+        rec["motor_on"] = as_flag(parts[i + 15])
+        parse_link(24)
+        return rec
+    return None
 
 
 def telemetry_to_csv(rec: dict) -> str:
@@ -122,32 +206,62 @@ def telemetry_to_csv(rec: dict) -> str:
             f"{float(rec['accel_g']):.3f}",
             f"{float(rec['uptime_s']):.2f}",
         ]
+        if rec.get("baro_m") is not None and rec.get("gps_fix") is not None:
+            flag = lambda v: "" if v is None else ("1" if v else "0")
+            num = lambda v, f: "" if v is None else format(float(v), f)
+            cols += [
+                num(rec.get("baro_m"), ".2f"), num(rec.get("temp_c"), ".2f"), num(rec.get("press_hpa"), ".2f"),
+                str(int(rec.get("gps_fix") or 0)), str(int(rec.get("gps_sats") or 0)), str(int(rec.get("gps_view") or 0)),
+                num(rec.get("lat"), ".7f"), num(rec.get("lon"), ".7f"), num(rec.get("gps_alt_m"), ".1f"),
+                str(int(rec.get("vsys_mv") or 0)), flag(rec.get("imu_ok")), flag(rec.get("bme_ok")),
+                flag(rec.get("pmu_ok")), flag(rec.get("lora_ok")),
+                "" if rec.get("enc_count") is None else str(int(rec["enc_count"])), flag(rec.get("motor_on")),
+            ]
+    if rec.get("rssi_dbm") is not None:
+        cols += [f"{float(rec['rssi_dbm']):.1f}", f"{float(rec.get('snr_db') or 0.0):.2f}"]
     return ",".join(cols) + "\n"
 
 
 def record_to_log_line(rec: dict) -> str:
     """One row for the ``--record`` log file (header: CSV_HEADER)."""
-    def f(key: str, fmt: str) -> str:
+    def num(key: str, fmt: str) -> str:
         value = rec.get(key)
         return "" if value is None else format(float(value), fmt)
+
+    def integer(key: str) -> str:
+        value = rec.get(key)
+        return "" if value is None else str(int(value))
+
+    def flag(key: str) -> str:
+        value = rec.get(key)
+        return "" if value is None else ("1" if value else "0")
 
     pct = rec.get("battery_percent")
     return ",".join(
         [
-            f("uptime_s", ".2f"),
+            num("uptime_s", ".2f"),
             str(int(rec["flight_state"])),
             str(int(rec["battery_mv"])),
             str(int(rec["vbus_mv"])),
             "" if pct is None else str(int(pct)),
-            f("alt_m", ".2f"),
-            f("peak_m", ".2f"),
-            f("accel_g", ".3f"),
+            num("alt_m", ".2f"), num("peak_m", ".2f"), num("accel_g", ".3f"),
+            num("baro_m", ".2f"), num("temp_c", ".2f"), num("press_hpa", ".2f"),
+            integer("gps_fix"), integer("gps_sats"), integer("gps_view"),
+            num("lat", ".7f"), num("lon", ".7f"), num("gps_alt_m", ".1f"),
+            integer("vsys_mv"), flag("imu_ok"), flag("bme_ok"), flag("pmu_ok"), flag("lora_ok"),
+            integer("enc_count"), flag("motor_on"),
+            num("rssi_dbm", ".1f"), num("snr_db", ".2f"),
         ]
     ) + "\n"
 
 
 def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
-    """Parse a row of a ``--record`` CSV log back into a telemetry record."""
+    """Parse a row of a ``--record`` CSV log back into a telemetry record.
+
+    Supports both the current 26-column log format and the original 8-column
+    format (``uptime_s,flight_state,battery_mv,vbus_mv,battery_percent,alt_m,
+    peak_m,accel_g``).
+    """
     text = line.strip()
     if not text or text.startswith("#") or text.startswith("uptime_s,"):
         return None
@@ -156,31 +270,61 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
     parts = [p.strip() for p in text.split(",")]
     if len(parts) < 8:
         return None
-    try:
-        uptime_s = None if parts[0] == "" else float(parts[0])
-        flight_state = int(parts[1])
-        battery_mv = int(float(parts[2]))
-        vbus_mv = int(float(parts[3]))
-        pct = None if parts[4] == "" else int(float(parts[4]))
-        alt_m = None if parts[5] == "" else float(parts[5])
-        peak_m = None if parts[6] == "" else float(parts[6])
-        accel_g = None if parts[7] == "" else float(parts[7])
-    except ValueError:
+
+    def fval(i: int) -> float | None:
+        if i >= len(parts) or parts[i] == "":
+            return None
+        try:
+            v = float(parts[i])
+        except ValueError:
+            return None
+        return v if math.isfinite(v) else None
+
+    def ival(i: int) -> int | None:
+        v = fval(i)
+        return None if v is None else int(round(v))
+
+    def bval(i: int) -> bool | None:
+        v = ival(i)
+        return None if v is None else bool(v)
+
+    flight_state = ival(1)
+    batt = ival(2)
+    vbus = ival(3)
+    if flight_state is None or not 0 <= flight_state <= 5 or batt is None or vbus is None:
         return None
-    if not 0 <= flight_state <= 5:
-        return None
-    return {
-        "type": "telemetry",
-        "t": now_ms,
-        "flight_state": flight_state,
-        "battery_mv": battery_mv,
-        "vbus_mv": vbus_mv,
-        "battery_percent": pct,
-        "alt_m": alt_m,
-        "peak_m": peak_m,
-        "accel_g": accel_g,
-        "uptime_s": None if uptime_s is None else round(uptime_s, 2),
-    }
+    rec = _blank_record(now_ms)
+    rec["flight_state"] = flight_state
+    rec["battery_mv"] = batt
+    rec["vbus_mv"] = vbus
+    rec["battery_percent"] = ival(4)
+    uptime = fval(0)
+    rec["uptime_s"] = None if uptime is None else round(uptime, 2)
+    for key, idx, nd in (("alt_m", 5, 2), ("peak_m", 6, 2), ("accel_g", 7, 3)):
+        v = fval(idx)
+        rec[key] = None if v is None else round(v, nd)
+    if len(parts) >= 26:
+        for key, idx, nd in (("baro_m", 8, 2), ("temp_c", 9, 2), ("press_hpa", 10, 2)):
+            v = fval(idx)
+            rec[key] = None if v is None else round(v, nd)
+        rec["gps_fix"] = ival(11)
+        rec["gps_sats"] = ival(12)
+        rec["gps_view"] = ival(13)
+        for key, idx, nd in (("lat", 14, 7), ("lon", 15, 7), ("gps_alt_m", 16, 1)):
+            v = fval(idx)
+            rec[key] = None if v is None else round(v, nd)
+        rec["vsys_mv"] = ival(17)
+        rec["imu_ok"] = bval(18)
+        rec["bme_ok"] = bval(19)
+        rec["pmu_ok"] = bval(20)
+        rec["lora_ok"] = bval(21)
+        rec["enc_count"] = ival(22)
+        rec["motor_on"] = bval(23)
+        rssi = fval(24)
+        snr = fval(25)
+        rec["rssi_dbm"] = None if rssi is None else round(rssi, 1)
+        rec["snr_db"] = None if snr is None else round(snr, 2)
+    return rec
 
 
 # --------------------------------------------------------------------------
@@ -276,6 +420,12 @@ class DemoFlight:
         # Slow battery sag while drawing current (purely cosmetic).
         self.vbat = max(3.30, self.vbat - 0.0012 * dt)
         pct = int(round(max(0.0, min(1.0, (self.vbat - 3.30) / (4.20 - 3.30))) * 100.0))
+
+        # Live-sensor fields (small deterministic wobble so the panels look alive).
+        t = self.t
+        baro = self.alt + 0.12 * math.sin(t * 2.1)
+        press = 1013.25 * max(0.0, 1.0 - baro / 44330.0) ** 5.25588 + 0.03 * math.sin(t * 1.3)
+        temp = 21.6 - 0.0065 * self.alt + 0.05 * math.sin(t * 0.7)
         return {
             "type": "telemetry",
             "t": int(time.time() * 1000),
@@ -287,6 +437,24 @@ class DemoFlight:
             "peak_m": round(self.peak, 2),
             "accel_g": round(self.accel, 3),
             "uptime_s": round(self.uptime_s, 2),
+            "baro_m": round(baro, 2),
+            "temp_c": round(temp, 2),
+            "press_hpa": round(press, 2),
+            "gps_fix": 1,
+            "gps_sats": 11,
+            "gps_view": 15,
+            "lat": round(37.4852000 + 0.00001 * math.sin(t * 0.2), 7),
+            "lon": round(-122.2270000 + 0.00001 * math.cos(t * 0.2), 7),
+            "gps_alt_m": round(self.alt + 5.2 + 0.3 * math.sin(t * 1.3), 2),
+            "vsys_mv": 5020,
+            "imu_ok": True,
+            "bme_ok": True,
+            "pmu_ok": True,
+            "lora_ok": True,
+            "enc_count": 0,
+            "motor_on": False,
+            "rssi_dbm": round(-61.5 + 3.5 * math.sin(t * 0.8), 1),
+            "snr_db": round(8.7 + 1.2 * math.sin(t * 1.1), 2),
         }
 
     def _enter(self, state: int) -> None:
@@ -391,7 +559,6 @@ class Hub:
 # --------------------------------------------------------------------------
 def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None:
     """Read CSV lines from the ground station TCP server, reconnecting forever."""
-    last_detail = ""
     while not stop.is_set():
         hub.publish_status("gs", "connecting", f"Connecting to ground station {host}:{port}")
         try:
@@ -412,13 +579,10 @@ def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None
                         rec = parse_telemetry_line(raw.decode("ascii", "replace"))
                         if rec is not None:
                             hub.publish(rec)
-                last_detail = "Ground station closed the connection"
-                hub.publish_status("gs", "disconnected", last_detail)
+                hub.publish_status("gs", "disconnected", "Ground station closed the connection")
         except OSError as exc:
-            last_detail = f"Ground station not reachable at {host}:{port} ({exc})"
-            hub.publish_status("gs", "disconnected", last_detail)
+            hub.publish_status("gs", "disconnected", f"Ground station not reachable at {host}:{port} ({exc})")
         stop.wait(2.0)
-    _ = last_detail
 
 
 def run_demo_source(hub: Hub, stop: threading.Event, interval: float = 0.1) -> None:
@@ -472,7 +636,7 @@ def run_replay_source(hub: Hub, path: str, stop: threading.Event, max_gap: float
 def make_handler(hub: Hub, stop: threading.Event):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
-        server_version = "LaunchDashboard/1.0"
+        server_version = "LaunchDashboard/1.1"
 
         def log_message(self, fmt: str, *args) -> None:  # keep console quiet
             return
@@ -480,12 +644,9 @@ def make_handler(hub: Hub, stop: threading.Event):
         def do_GET(self) -> None:  # noqa: N802 (http.server naming)
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                try:
-                    body = INDEX_HTML.read_bytes()
-                except OSError:
-                    self._send(500, b"index.html missing next to dashboard.py\n")
-                    return
-                self._send(200, body, "text/html; charset=utf-8")
+                self._serve_file(INDEX_HTML, "text/html; charset=utf-8")
+            elif path == "/three.min.js":
+                self._serve_file(THREE_JS, "application/javascript; charset=utf-8")
             elif path == "/events":
                 self._sse()
             elif path == "/healthz":
@@ -497,6 +658,14 @@ def make_handler(hub: Hub, stop: threading.Event):
                 self._send(200, json.dumps(payload).encode("utf-8"), "application/json")
             else:
                 self._send(404, b"not found\n", "text/plain; charset=utf-8")
+
+        def _serve_file(self, file: Path, ctype: str) -> None:
+            try:
+                body = file.read_bytes()
+            except OSError:
+                self._send(500, f"{file.name} missing next to dashboard.py\n".encode(), "text/plain; charset=utf-8")
+                return
+            self._send(200, body, ctype)
 
         def _send(self, code: int, body: bytes, ctype: str = "text/plain; charset=utf-8") -> None:
             self.send_response(code)
