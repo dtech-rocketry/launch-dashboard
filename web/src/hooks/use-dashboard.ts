@@ -127,7 +127,9 @@ function computeRate(s: Store): number | null {
   const first = s.history[s.history.length - n];
   const last = s.history[s.history.length - 1];
   const dt = last.uptime_s - first.uptime_s;
-  if (!(dt > 0.5) || dt > 60) return null;
+  // High-rate compact frames arrive at 50 Hz (16 frames = 0.3 s) while the
+  // full ASCII frame is 2 Hz; accept anything from ~25 Hz up to one frame / minute.
+  if (!(dt > 0.05) || dt > 60) return null;
   return (n - 1) / dt;
 }
 
@@ -225,7 +227,9 @@ function handleRecord(s: Store, rec: TelemetryRecord): void {
     else s.peak = Math.max(s.peak, s.maxAlt);
     if (s.lastAltSample) {
       const dt = missionT - s.lastAltSample.t;
-      if (dt > 0.02 && dt < 2.0) {
+      // 50 Hz compact frames give dt ~ 0.02 s (uptime is rounded to 10 ms);
+      // slower 2 Hz ASCII-only streams give dt ~ 0.5 s.
+      if (dt > 0.008 && dt < 2.0) {
         const v = (alt - s.lastAltSample.alt) / dt;
         s.velEma = s.velEma == null ? v : s.velEma + 0.45 * (v - s.velEma);
         s.maxVel = Math.max(s.maxVel, Math.abs(s.velEma));
@@ -290,7 +294,31 @@ export function useDashboard() {
   if (storeRef.current === null) storeRef.current = new Store();
   const s = storeRef.current;
   const [snap, setSnap] = useState<DashboardSnapshot>(() => buildSnapshot(s));
-  const publish = useCallback(() => setSnap(buildSnapshot(storeRef.current!)), []);
+  const lastPubRef = useRef(0);
+  const pubTimerRef = useRef<number | null>(null);
+  const publishNow = useCallback(() => {
+    lastPubRef.current = performance.now();
+    setSnap(buildSnapshot(storeRef.current!));
+  }, []);
+  // Coalesce bursts: the LoRa link now delivers compact frames at 50 Hz. All of
+  // them update the store (samples/history/CSV), but React re-renders at most
+  // ~16 Hz (60 ms) so the 3D view and charts stay smooth.
+  const publish = useCallback(() => {
+    const since = performance.now() - lastPubRef.current;
+    const wait = 60 - since;
+    if (wait <= 0) {
+      if (pubTimerRef.current != null) {
+        window.clearTimeout(pubTimerRef.current);
+        pubTimerRef.current = null;
+      }
+      publishNow();
+    } else if (pubTimerRef.current == null) {
+      pubTimerRef.current = window.setTimeout(() => {
+        pubTimerRef.current = null;
+        publishNow();
+      }, wait);
+    }
+  }, [publishNow]);
 
   const stopDemoInternal = useCallback(() => {
     const st = storeRef.current!;

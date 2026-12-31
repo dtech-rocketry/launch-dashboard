@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   Zap,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { AltitudeChart } from '@/components/AltitudeChart';
 import { RocketView } from '@/components/RocketView';
 import { Badge } from '@/components/ui/badge';
@@ -201,7 +201,7 @@ function TopBar({ snap }: { snap: DashboardSnapshot }) {
       </div>
 
       <div className="flex items-center gap-4">
-        <div className="hidden items-center gap-2 xl:flex">
+        <div className="hidden items-center gap-2 console:flex">
           <Radio className="size-3.5 text-neutral-500" />
           <span className="font-mono text-[11px] tabular-nums text-neutral-300">
             {rec?.rssi_dbm != null ? `${rec.rssi_dbm.toFixed(1)} dBm` : '— dBm'}
@@ -211,13 +211,13 @@ function TopBar({ snap }: { snap: DashboardSnapshot }) {
             </span>
           </span>
         </div>
-        <div className="hidden items-center gap-2 lg:flex">
+        <div className="hidden items-center gap-2 console:flex">
           <Timer className="size-3.5 text-neutral-500" />
           <span className="font-mono text-[11px] tabular-nums text-neutral-400">
             FC {fmtUptime(snap.uptime)}
           </span>
         </div>
-        <Separator orientation="vertical" className="hidden h-6 bg-white/10 lg:block" />
+        <Separator orientation="vertical" className="hidden h-6 bg-white/10 console:block" />
         <div className="text-right leading-none">
           <div className="text-[9px] font-semibold uppercase tracking-[0.2em] text-neutral-500">Mission</div>
           <div className="mt-1 font-mono text-[22px] leading-none font-semibold tabular-nums tracking-tight text-white">
@@ -356,6 +356,9 @@ function EventLog({ snap }: { snap: DashboardSnapshot }) {
  * ------------------------------------------------------------------ */
 function RightColumn({ snap }: { snap: DashboardSnapshot }) {
   const rec = snap.rec;
+  // rocket-convention attitude (see App): roll = FC yaw_deg, yaw = FC roll_deg
+  const attRoll = rec?.yaw_deg ?? null;
+  const attPitch = rec?.pitch_deg ?? null;
   const st = snap.state ?? 0;
   const alt = snap.samples.length ? snap.samples[snap.samples.length - 1].alt : null;
   const hasAlt = alt != null;
@@ -363,14 +366,14 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
   const ageS = snap.packets > 0 ? Math.max(0, (snap.wallNow - snap.lastPacketWall) / 1000) : null;
 
   return (
-    <section className="col-span-12 flex flex-col gap-3 xl:col-span-3 console:min-h-0">
+    <section className="col-span-12 flex flex-col gap-3 console:col-span-3 console:min-h-0">
       <div className="grid shrink-0 grid-cols-2 gap-3">
         <Kpi
-          label="Altitude"
+          label="Distance from pad"
           icon={<Ruler className="size-3.5" />}
-          value={hasAlt ? fmtNum(alt, 1) : '—'}
+          value={hasAlt ? fmtNum(alt, 1) : '-'}
           unit="m"
-          sub={hasAlt ? 'above pad' : 'waiting for altitude data'}
+          sub={hasAlt ? 'zeroed at the pad' : 'waiting for baro data'}
         />
         <Kpi
           label="Apogee"
@@ -444,8 +447,10 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
           tone={rec?.imu_ok === true ? 'ok' : rec?.imu_ok === false ? 'bad' : 'idle'}
           sub={
             rec?.imu_ok === false
-              ? 'QMI8658 in bad state — power-cycle the board once'
-              : 'vertical axis · 1 g removed'
+              ? 'QMI8658 not responding — power-cycle the board once'
+              : attRoll != null && attPitch != null
+                ? `attitude ${attRoll >= 0 ? '+' : ''}${attRoll.toFixed(1)}° roll · ${attPitch >= 0 ? '+' : ''}${attPitch.toFixed(1)}° pitch`
+                : 'vertical axis · 1 g removed'
           }
         />
         <SensorCard
@@ -570,8 +575,67 @@ function RightColumn({ snap }: { snap: DashboardSnapshot }) {
 /* ------------------------------------------------------------------ *
  *  App
  * ------------------------------------------------------------------ */
+const DESIGN_W = 1560;
+const DESIGN_H = 860;
+
+/**
+ * Desktop fitting logic:
+ *  - viewport >= 1560x860 : fluid single-screen console (fills the window)
+ *  - 1000x600 .. 1560x860 : the console is rendered at a fixed 1560x860 design
+ *    size and scaled down with a CSS transform so *everything* fits on screen
+ *    without scrolling or overlapping (1366x650, 1536x740, 1280x720, ...)
+ *  - smaller than 1000x600 : stacked, naturally scrolling layout
+ */
+function useFitLayout() {
+  const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  useEffect(() => {
+    const on = () => setVp({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', on);
+    return () => window.removeEventListener('resize', on);
+  }, []);
+  const desktop = vp.w >= 1000 && vp.h >= 600;
+  if (!desktop) return { desktop: false, fluid: false, scale: 1, ox: 0, oy: 0 };
+  if (vp.w >= DESIGN_W && vp.h >= DESIGN_H) return { desktop: true, fluid: true, scale: 1, ox: 0, oy: 0 };
+  const scale = Math.min(vp.w / DESIGN_W, vp.h / DESIGN_H);
+  return {
+    desktop: true,
+    fluid: false,
+    scale,
+    ox: Math.max(0, (vp.w - DESIGN_W * scale) / 2),
+    oy: Math.max(0, (vp.h - DESIGN_H * scale) / 2),
+  };
+}
+
 export default function App() {
   const { snap, startDemo, stopDemo, clear, downloadCsv } = useDashboard();
+  const fit = useFitLayout();
+  const rec = snap.rec;
+  // Flight-computer telemetry names rotations by the board axes: roll_deg is
+  // about body X (lateral lean), pitch_deg about body Y, yaw_deg about body Z
+  // (the rocket's longitudinal axis). In rocket terms the spin about the long
+  // axis is ROLL and the sideways lean about body X is YAW, so map them here:
+  const attRoll = rec?.yaw_deg ?? null; // FC yaw_deg (body Z)  -> rocket roll
+  const attPitch = rec?.pitch_deg ?? null; // FC pitch_deg (body Y) -> rocket pitch
+  const attYaw = rec?.roll_deg ?? null; // FC roll_deg (body X) -> rocket yaw
+  const [zero, setZero] = useState<'idle' | 'sending' | 'done' | 'failed'>('idle');
+  const sendZero = useCallback(async () => {
+    if (zero === 'sending') return;
+    setZero('sending');
+    let ok = false;
+    try {
+      const res = await fetch('command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'zero' }),
+      });
+      const data = (await res.json()) as { ok?: boolean };
+      ok = !!data.ok;
+    } catch {
+      ok = false;
+    }
+    setZero(ok ? 'done' : 'failed');
+    window.setTimeout(() => setZero('idle'), 2500);
+  }, [zero]);
 
   const alt = snap.samples.length ? snap.samples[snap.samples.length - 1].alt : null;
   const yMax = niceMax(Math.max(snap.peak, snap.maxAlt, 20) * 1.12, 4);
@@ -587,8 +651,14 @@ export default function App() {
       ? 'The bridge is linked to the ground station. Data appears the moment the flight computer broadcasts.'
       : 'Plug the XIAO ground station into USB and run dashboard.py --serial COM9 — or join the RocketGS Wi-Fi; the bridge retries and connects automatically.';
 
-  return (
-    <div className="flex min-h-screen w-full flex-col overflow-x-hidden bg-black text-neutral-100 console:h-screen console:overflow-hidden">
+  const content = (
+    <div
+      className={
+        fit.desktop
+          ? 'flex h-full w-full flex-col overflow-hidden bg-black text-neutral-100'
+          : 'flex min-h-screen w-full flex-col overflow-x-hidden bg-black text-neutral-100'
+      }
+    >
       <TopBar snap={snap} />
 
       {showStandby ? (
@@ -606,7 +676,7 @@ export default function App() {
 
       <main className="grid min-h-0 flex-1 grid-cols-12 gap-3 p-3">
         {/* LEFT */}
-        <section className="col-span-12 flex flex-col gap-3 xl:col-span-3 console:min-h-0">
+        <section className="col-span-12 flex flex-col gap-3 console:col-span-3 console:min-h-0">
           <StateCard snap={snap} />
           <EventLog snap={snap} />
           <div className="flex shrink-0 items-center gap-2">
@@ -622,20 +692,32 @@ export default function App() {
             <Button
               size="sm"
               variant="outline"
-              onClick={downloadCsv}
-              disabled={snap.packets === 0}
+              onClick={sendZero}
+              disabled={zero === 'sending'}
+              title="Calibrate the flight computer: gyro bias, resting up-vector, attitude trim (current pose = 0,0,0) and baro pad zero"
               className="h-9 border-white/15"
             >
-              <Download className="size-3.5" /> CSV
+              <Crosshair className="size-3.5" />
+              {zero === 'sending' ? 'Calibrating…' : zero === 'done' ? 'Calibrated' : zero === 'failed' ? 'Failed' : 'Calibrate'}
             </Button>
-            <Button size="sm" variant="ghost" onClick={clear} className="h-9 text-neutral-400 hover:text-white">
-              <Trash2 className="size-3.5" /> Clear
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={downloadCsv}
+              disabled={snap.packets === 0}
+              title="Download CSV"
+              className="h-9 border-white/15"
+            >
+              <Download className="size-3.5" />
+            </Button>
+            <Button size="sm" variant="ghost" onClick={clear} title="Clear" className="h-9 text-neutral-400 hover:text-white">
+              <Trash2 className="size-3.5" />
             </Button>
           </div>
         </section>
 
         {/* CENTER */}
-        <section className="col-span-12 flex flex-col gap-3 xl:col-span-6 console:min-h-0">
+        <section className="col-span-12 flex flex-col gap-3 console:col-span-6 console:min-h-0">
           <Card className="relative flex h-[330px] flex-col gap-0 overflow-hidden rounded-xl py-0 ring-white/10 console:h-auto console:min-h-0 console:flex-[1.08]">
             <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-2.5">
               <SectionLabel>Vehicle · 3D</SectionLabel>
@@ -644,7 +726,15 @@ export default function App() {
               </span>
             </div>
             <div className="relative min-h-0 flex-1">
-              <RocketView state={snap.state} altitude={alt} peak={apogee ?? 0} yMax={yMax} />
+              <RocketView
+                state={snap.state}
+                altitude={alt}
+                peak={apogee ?? 0}
+                yMax={yMax}
+                roll={attRoll}
+                pitch={attPitch}
+                yaw={attYaw}
+              />
             </div>
           </Card>
 
@@ -674,13 +764,32 @@ export default function App() {
         </span>
         <span className="flex items-center gap-4 font-mono uppercase tracking-[0.14em]">
           <span className="flex items-center gap-1.5">
-            <ArrowDownToLine className="size-3" /> LoRa 915 MHz · SF7 · 500 kHz
+            <ArrowDownToLine className="size-3" /> LoRa 915 MHz · SF6 · 500 kHz · CR 4/5 · +22 dBm · 50 Hz
           </span>
           <span className="flex items-center gap-1.5">
             <Zap className="size-3" /> {snap.source === 'gs' ? 'Ground station → bridge → browser' : snap.localDemo ? 'Browser simulation' : 'No source'}
           </span>
         </span>
       </footer>
+    </div>
+  );
+
+  if (!fit.desktop) return content;
+  if (fit.fluid) return <div className="h-screen w-screen overflow-hidden bg-black">{content}</div>;
+  return (
+    <div className="h-screen w-screen overflow-hidden bg-black">
+      <div
+        style={{
+          width: DESIGN_W,
+          height: DESIGN_H,
+          transform: `scale(${fit.scale})`,
+          transformOrigin: 'top left',
+          marginLeft: fit.ox,
+          marginTop: fit.oy,
+        }}
+      >
+        {content}
+      </div>
     </div>
   );
 }

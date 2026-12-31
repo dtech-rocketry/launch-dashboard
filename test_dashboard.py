@@ -6,6 +6,7 @@ Run:  python test_dashboard.py -v
 
 from __future__ import annotations
 
+import http.client
 import json
 import queue
 import re
@@ -26,6 +27,17 @@ import dashboard  # noqa: E402
 
 
 def free_port() -> int:
+    # Pick a random high port outside common Windows excluded ranges.
+    import random
+
+    for _ in range(50):
+        port = random.randint(20000, 45000)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return port
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
@@ -121,7 +133,7 @@ class ParseTests(unittest.TestCase):
     def test_record_log_round_trip_full(self):
         rec = dashboard.parse_telemetry_line(self.FULL_LINE)
         row = dashboard.record_to_log_line(rec)
-        self.assertEqual(len(row.strip().split(",")), 26)
+        self.assertEqual(len(row.strip().split(",")), 29)
         back = dashboard.parse_log_line(row)
         self.assertEqual(back["gps_fix"], 1)
         self.assertEqual(back["gps_sats"], 9)
@@ -131,6 +143,54 @@ class ParseTests(unittest.TestCase):
         self.assertIs(back["bme_ok"], True)
         self.assertAlmostEqual(back["rssi_dbm"], -13.0)
         self.assertAlmostEqual(back["snr_db"], 13.75)
+
+    LINE_29 = FULL_LINE.rsplit(",", 2)[0] + ",3.4,-1.8,120.5,-13.0,13.75"
+
+    def test_29_column_line_with_attitude(self):
+        rec = dashboard.parse_telemetry_line(self.LINE_29)
+        self.assertIsNotNone(rec)
+        self.assertAlmostEqual(rec["roll_deg"], 3.4)
+        self.assertAlmostEqual(rec["pitch_deg"], -1.8)
+        self.assertAlmostEqual(rec["yaw_deg"], 120.5)
+        self.assertAlmostEqual(rec["rssi_dbm"], -13.0)
+        self.assertAlmostEqual(rec["snr_db"], 13.75)
+        self.assertEqual(rec["gps_fix"], 1)
+        # round-trips through the CSV encoder and the 29-column log format
+        rec2 = dashboard.parse_telemetry_line(dashboard.telemetry_to_csv(rec).strip())
+        self.assertAlmostEqual(rec2["yaw_deg"], 120.5)
+        self.assertAlmostEqual(rec2["rssi_dbm"], -13.0)
+        back = dashboard.parse_log_line(dashboard.record_to_log_line(rec))
+        self.assertAlmostEqual(back["pitch_deg"], -1.8)
+        self.assertAlmostEqual(back["snr_db"], 13.75)
+
+    def test_26_column_line_has_no_attitude(self):
+        rec = dashboard.parse_telemetry_line(self.FULL_LINE)
+        self.assertIsNone(rec["roll_deg"])
+        self.assertIsNone(rec["yaw_deg"])
+
+    def test_fast_binary_line_parses(self):
+        # $F,uptime_ms,state,alt,peak,accel,roll,pitch,yaw,rssi,snr,flags
+        # flags 0x13 = imu_ok(1) | gps_fix=1 (2) | lora_ok (16)
+        rec = dashboard.parse_fast_line("$F,41250,2,34.6,35.2,0.412,12,-7,140,-92.5,6.25,19")
+        self.assertIsNotNone(rec)
+        self.assertEqual(rec["flight_state"], 2)
+        self.assertAlmostEqual(rec["uptime_s"], 41.25)
+        self.assertAlmostEqual(rec["alt_m"], 34.6)
+        self.assertAlmostEqual(rec["peak_m"], 35.2)
+        self.assertAlmostEqual(rec["accel_g"], 0.412)
+        self.assertEqual((rec["roll_deg"], rec["pitch_deg"], rec["yaw_deg"]), (12.0, -7.0, 140.0))
+        self.assertAlmostEqual(rec["rssi_dbm"], -92.5)
+        self.assertAlmostEqual(rec["snr_db"], 6.25)
+        self.assertIs(rec["imu_ok"], True)
+        self.assertEqual(rec["gps_fix"], 1)
+        self.assertIs(rec["lora_ok"], True)
+        # fields not carried by the fast frame are absent (overlaid by the caller)
+        self.assertNotIn("battery_mv", rec)
+        self.assertIsNone(dashboard.parse_fast_line("$F,1,9,0,0,0,0,0,0,0,0,0"))
+        self.assertIsNone(dashboard.parse_fast_line("$F,1,2"))
+
+    def test_fc_actions_use_calibrate(self):
+        self.assertEqual(dashboard.FC_ACTIONS["zero"], ["calibrate"])
 
     def test_rejects_garbage(self):
         for line in ["", "   ", "hello world", "0,1,2", "9,0,0,0", "x,1,2,3", "nan,0,0,0"]:
@@ -194,7 +254,7 @@ class DemoFlightTests(unittest.TestCase):
             "alt_m", "peak_m", "accel_g", "uptime_s", "baro_m", "temp_c", "press_hpa",
             "gps_fix", "gps_sats", "gps_view", "lat", "lon", "gps_alt_m", "vsys_mv",
             "imu_ok", "bme_ok", "pmu_ok", "lora_ok", "enc_count", "motor_on",
-            "rssi_dbm", "snr_db",
+            "rssi_dbm", "snr_db", "roll_deg", "pitch_deg", "yaw_deg",
         }
         self.assertEqual(set(rec), expected_keys)
         self.assertEqual(rec["gps_fix"], 1)
@@ -348,14 +408,16 @@ class HttpTests(unittest.TestCase):
         try:
             deadline = time.time() + 10
             html = None
+            last_err: Exception | None = None
             while time.time() < deadline:
                 try:
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1) as resp:
                         html = resp.read().decode("utf-8")
                     break
-                except OSError:
+                except (OSError, http.client.HTTPException) as exc:  # server may still be starting
+                    last_err = exc
                     time.sleep(0.2)
-            self.assertIsNotNone(html, "server did not start")
+            self.assertIsNotNone(html, f"server did not start: {last_err!r}")
             self.assertIn('id="root"', html)
 
             m_js = re.search(r'src="\./(assets/[^"]+\.js)"', html)

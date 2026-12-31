@@ -2,19 +2,22 @@
 
 **Launch Control** — a monochrome (black / white) desktop mission console for the dtech-rocketry
 rocket, built with **shadcn/ui** (Radix primitives + Tailwind CSS v4) and a live WebGL 3D vehicle
-view. Everything fits on one desktop screen at 1920×1080 or 1440×900.
+view. Everything fits on one desktop screen: on windows at least 1000×600 the console is laid out on a
+fixed 1560×860 design surface and CSS-scaled to fit (e.g. 1366×650, 1440×720, 1536×740, 1280×720) —
+no scrolling, no overlapping cards; larger windows (≥1560×860) get the fluid full-size layout, and
+narrow/mobile viewports (<1000 px) fall back to a stacked, scrolling layout.
 
 ```
-Flight computer ──LoRa 915 MHz / SF7 / 500 kHz──▶ Ground station
-(T-Beam Supreme,                                   (XIAO ESP32-S3 + Wio-SX1262)
- FlightComputerSim)                                Wi-Fi AP "RocketGS" · TCP 192.168.71.1:5005
-                                                   USB-C serial telemetry mirror (26-col CSV)
-                                                          │
-                                                          ▼
-                                                  dashboard.py  (Python stdlib bridge)
-                                                          │ Server-Sent Events (JSON)
-                                                          ▼
-                                                  dist/  (built shadcn/ui React app)
+Flight computer ──LoRa 915 MHz / SF6 / 500 kHz / CR 4/5 / +22 dBm──▶ Ground station
+(T-Beam Supreme,         50 Hz compact binary + 2 Hz full ASCII       (XIAO ESP32-S3 + Wio-SX1262)
+ FlightComputerSim)                                                   Wi-Fi AP "RocketGS" · TCP 192.168.71.1:5005
+                                                                      USB-C serial telemetry mirror (29-col CSV + $F)
+                                                                             │
+                                                                             ▼
+                                                                     dashboard.py  (Python stdlib bridge)
+                                                                             │ Server-Sent Events (JSON)
+                                                                             ▼
+                                                                     dist/  (built shadcn/ui React app)
 ```
 
 The **rocket → ground-station hop is LoRa**. The XIAO ground station hands the decoded telemetry
@@ -26,8 +29,9 @@ Requirements: Python 3.9+ (standard library only — no `pip install`), and a de
 The built UI is committed in `dist/`, so Node.js is **not** needed just to run it.
 
 ```sh
-# USB mode (recommended): XIAO ground station plugged into USB, laptop stays on normal Wi-Fi
-python dashboard.py --serial COM9
+# USB mode (recommended): XIAO ground station on COM9 + T-Beam flight computer on COM8
+# (COM8 is only used by the Calibrate button; without --fc-port everything else still works)
+python dashboard.py --serial COM9 --fc-port COM8
 
 # Wi-Fi mode: laptop joined to the RocketGS AP (password launchpad1)
 python dashboard.py
@@ -50,12 +54,12 @@ regardless of the bridge source.
 | Top bar | LIVE / DEMO / REPLAY / OFFLINE badge, bridge detail, LoRa RSSI / SNR, FC uptime, mission clock `T+mm:ss.s` counting from liftoff |
 | Flight state | Large state word (IDLE → ARMED → BURN → COAST → DESCENT → LANDED), phase stepper, time in state, packets, rate |
 | Event log | State transitions, liftoff, burnout, apogee, touchdown, link loss/restore — scrollable |
-| Vehicle · 3D | WebGL rocket (three.js): rises against the altitude ruler, engine flame + glow on BURN, airbrake flaps deploy in COAST/DESCENT, parachute canopy in DESCENT, accent band pulses. Drag to orbit. |
-| Altitude profile | Canvas chart: altitude vs mission time, area fill, dashed apogee line, current-point chip, nice-number axes |
-| KPI tiles | Altitude, apogee, derived vertical speed, vertical acceleration, battery / USB, link status with packet age |
-| Live sensors | IMU accel (OK / **FAULTY**), BME280 barometer + temperature, GPS fix / satellites used & in view / lat-lon / altitude, AXP2101 power, SX1262 RSSI + SNR bar, encoder + motor |
+| Vehicle · 3D | WebGL rocket (three.js) using the team's real rocket STL (`web/public/models/rocket.bin`, decimated from `static-assembly.stl`, plus 4 hinged airbrake flaps). Its orientation follows the flight computer's IMU attitude quaternion (roll / pitch / yaw in telemetry, slerped); rises against the altitude ruler, engine flame + glow on BURN, flaps deploy in COAST/DESCENT, parachute canopy in DESCENT. Drag to orbit. |
+| Altitude profile | Canvas chart: distance from pad vs mission time, area fill, dashed apogee line, current-point chip, nice-number axes |
+| KPI tiles | Distance from pad, apogee, derived vertical speed, vertical acceleration, battery / USB, link status with packet age |
+| Live sensors | IMU accel + roll/pitch (OK / **FAULTY**), BME280 barometer + temperature, GPS fix / satellites used & in view / lat-lon / altitude, AXP2101 power, SX1262 RSSI + SNR bar, encoder + motor |
 | Flight summary | Max altitude, max speed, max acceleration, min battery |
-| Actions | Demo flight (in-browser), Download CSV, Clear |
+| Actions | Demo flight (in-browser), **Calibrate** (runs the FC `calibrate` routine over `--fc-port`: gyro bias, resting up-vector, attitude trim 0,0,0 and baro pad zero → distance from pad), Download CSV, Clear |
 
 **Styling:** pure black background, white foreground, zero chroma — every shadcn/ui theme token is
 `oklch(n 0 0)`. Components live in `web/src/components/ui/` (`button`, `card`, `badge`, `progress`,
@@ -72,38 +76,60 @@ The bridge accepts all of these CSV layouts over TCP or USB serial (missing fiel
 | 6 | base 4 + `rssi_dbm,snr_db` (6-byte binary packet + GS link metrics) |
 | 8 | base 4 + `alt_m,peak_m,accel_g,uptime_s` (legacy short ASCII) |
 | 10 | 8 + `rssi_dbm,snr_db` |
-| 26 | 4 + `alt_m,peak_m,accel_g,uptime_s` + 16 live-sensor columns + `rssi_dbm,snr_db` (current) |
+| 26 | 4 + `alt_m,peak_m,accel_g,uptime_s` + 16 live-sensor columns + `rssi_dbm,snr_db` |
+| 29 | 26-column layout + `roll_deg,pitch_deg,yaw_deg` before the two link columns (current full frame, 2 Hz) |
 
-Live-sensor columns (26-column layout):
+Live-sensor columns (16 columns, present in the 26- and 29-column layouts):
 
 ```
 baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,vsys_mv,imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on
 ```
 
+**High-rate frames (50 Hz).** Alongside the 2 Hz full ASCII frame, the flight computer sends a
+17-byte compact binary frame (`0xFA 0x57 state uptime_ms alt_dm peak_dm accel_mg roll pitch yaw flags`).
+The ground station forwards it over USB/TCP as one line:
+
+```
+$F,<uptime_ms>,<state>,<alt_m>,<peak_m>,<accel_g>,<roll>,<pitch>,<yaw>,<rssi_dbm>,<snr_db>,<flags>
+```
+
+The bridge overlays those live fields (distance from pad, peak, accel, attitude, RSSI/SNR, sensor
+flags) on the last full record, so browser clients receive ~50 updates/s; the UI re-renders at most
+~16 Hz and the event log / CSV keep every frame. `alt_m` is **distance from the pad zero point**
+(barometric, 0 right after `calibrate` / `zero` / `altitude 0`). `flags` bit0 = IMU ok, bits1-2 = GPS
+fix, bit4 = LoRa ok, bit5 = idle.
+
 * `flight_state`: `0 IDLE, 1 ARMED, 2 BURN, 3 COAST, 4 DESCENT, 5 LANDED`
 * `gps_fix`: NMEA GGA quality (`0` none, `1` 3D fix, `2` DGPS); `gps_sats` used, `gps_view` in view
+* `roll_deg` / `pitch_deg` / `yaw_deg` (raw telemetry): IMU attitude relative to the calibrated pad
+  pose in degrees about the board axes — `roll_deg` about body X (lateral lean), `pitch_deg` about
+  body Y, `yaw_deg` about body Z (the rocket's longitudinal axis). The dashboard displays them in
+  rocket convention: **roll** = spin about the long axis (FC `yaw_deg`), **pitch** = FC `pitch_deg`,
+  **yaw** = sideways lean (FC `roll_deg`), and the 3D model rotates about the matching axes.
 * `rssi_dbm` / `snr_db`: SX1262 packet status measured by the ground station (always last two columns)
 
 ## Bridge options
 
 ```
 python dashboard.py [--gs-host 192.168.71.1] [--gs-port 5005]
-                    [--serial COM9] [--bind 127.0.0.1] [--http-port 8080]
+                    [--serial COM9] [--fc-port COM8] [--bind 127.0.0.1] [--http-port 8080]
                     [--demo | --replay CSV] [--record CSV] [--no-browser]
 ```
 
 | Flag | Effect |
 |---|---|
 | `--serial PORT` | Read the ground station's USB serial telemetry mirror (e.g. `COM9`) instead of Wi-Fi TCP. Raw Win32 calls via `ctypes`; DTR/RTS left disabled so the ESP32-S3 is not reset; auto-reconnects. |
+| `--fc-port PORT` | Flight computer USB serial port (e.g. `COM8`) used by the dashboard's Calibrate / Zero button (`POST /command {"action":"zero"}` sends `calibrate` to the FC and re-opens the port only for that write). |
 | `--gs-host`, `--gs-port` | Ground station TCP endpoint (defaults `192.168.71.1:5005`) |
 | `--bind`, `--http-port` | Where the dashboard is served (default `127.0.0.1:8080`) |
 | `--demo` | Synthetic 152 m flight generated by the bridge |
 | `--replay CSV` | Replays a `--record` log at its original timing |
-| `--record CSV` | Appends every telemetry record to a 26-column CSV log |
+| `--record CSV` | Appends every telemetry record to a 29-column CSV log |
 | `--no-browser` | Do not auto-open the browser |
 
 Endpoints: `/` (built dashboard), `/assets/*` (bundled JS/CSS/fonts), `/events` (SSE stream of
-`status` + `telemetry` JSON events), `/healthz` (JSON status + connected browser count).
+`status` + `telemetry` JSON events), `/healthz` (JSON status + connected browser count),
+`POST /command` (`{"action":"zero"}` → flight computer calibration).
 
 ## Development (rebuilding the UI)
 
@@ -123,9 +149,11 @@ npm run dev            # vite dev server on :5173, proxies /events + /healthz to
 | File | Purpose |
 |---|---|
 | `dashboard.py` | Stdlib bridge: TCP / USB-serial source → SSE hub + HTTP server for `dist/` |
-| `test_dashboard.py` | 21 unit/integration tests (CSV layouts, log round-trips, demo physics, hub, GS source, replay, HTTP+SSE+assets) |
+| `test_dashboard.py` | 25 unit/integration tests (CSV layouts, fast `$F` frames, log round-trips, demo physics, hub, GS source, replay, HTTP+SSE+assets) |
 | `dist/` | Built shadcn/ui dashboard (index.html + hashed assets), committed for zero-install use |
 | `web/` | React + shadcn/ui source (`src/App.tsx`, `src/components/RocketView.tsx`, `src/components/AltitudeChart.tsx`, `src/hooks/use-dashboard.ts`, `src/lib/telemetry.ts`, `src/components/ui/*`) |
+| `web/public/models/` | Real rocket mesh assets (`rocket.bin`, `flap-0..3.bin`, `rocket.json` hinges/axes/centers) loaded by the 3D view |
+| `web/tools/simplify-stl.mjs` | STL → compact `RKT1` binary decimator (vertex clustering) used to build `web/public/models/` from `static-assembly.stl` |
 
 Run the Python tests with `python test_dashboard.py -v`.
 
@@ -136,6 +164,14 @@ Run the Python tests with `python test_dashboard.py -v`.
   must be joined to `RocketGS`. The bridge retries every 2 s; no restart needed.
 * **IMU card shows FAULTY** — known QMI8658A errata: old firmware wrote `CTRL1 = 0x40`, which locks
   the chip's register interface (`WHO_AM_I` reads `0x3E`) until it is power-cycled. Current
-  `FlightComputerSim` firmware uses the safe read-modify-write (`CTRL1 |= 0x40` → `0x60`, big-endian
-  output) and sets ±8 g. **Unplug/replug the board once** to clear the old state.
+  `FlightComputerSim` firmware uses the safe read-modify-write (`CTRL1 |= 0x40` → `0x60`), sets ±8 g,
+  and decodes the samples little-endian (empirically the QMI8658 output is LE even with bit 5 set).
+  **Unplug/replug the board once** to clear the old state.
+* **Rocket 3D model doesn't match the board** — press **Calibrate** (or send `calibrate` on the FC's
+  serial console) with the rocket sitting still in its pad pose. It measures the gyro bias, the
+  resting up-vector, trims roll/pitch/yaw to 0 and re-zeros the barometer, so the model and the
+  "Distance from pad" tile start from the current pose and 0 m.
+* **Rate shows ~17 Hz instead of 50 Hz** — update both firmwares: the ground station polls the radio
+  every 1 ms (`CONFIG_FREERTOS_HZ=1000`) and the flight computer never blocks on USB-CDC debug prints
+  (`Serial.setTxTimeoutMs(0)`, NMEA echo off unless `gpslog on`).
 * **Windows firewall prompt** — only relevant if you bind beyond `127.0.0.1`.

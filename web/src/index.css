@@ -8,7 +8,7 @@
 
 /* Single-screen console layout only when the viewport is genuinely large enough
    (1920x1080 etc.). Smaller windows / scaled displays scroll naturally instead. */
-@custom-variant console (@media (min-width: 1280px) and (min-height: 820px));
+@custom-variant console (@media (min-width: 1000px) and (min-height: 600px));
 
 @theme inline {
   --font-heading: var(--font-sans);

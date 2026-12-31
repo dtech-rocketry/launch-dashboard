@@ -43,6 +43,10 @@ export interface TelemetryRecord {
   motor_on: boolean | null;
   rssi_dbm: number | null;
   snr_db: number | null;
+  /** IMU attitude estimate (deg): body-frame rotations relative to the boot/pad pose. */
+  roll_deg: number | null;
+  pitch_deg: number | null;
+  yaw_deg: number | null;
 }
 
 export interface StatusEvent {
@@ -88,6 +92,9 @@ export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryReco
     motor_on: bool(raw.motor_on),
     rssi_dbm: num(raw.rssi_dbm),
     snr_db: num(raw.snr_db),
+    roll_deg: num(raw.roll_deg),
+    pitch_deg: num(raw.pitch_deg),
+    yaw_deg: num(raw.yaw_deg),
   };
 }
 
@@ -266,6 +273,12 @@ export class DemoFlight {
     const baro = this.alt + 0.12 * Math.sin(t * 2.1);
     const press = 1013.25 * Math.pow(Math.max(0, 1 - baro / 44330), 5.25588) + 0.03 * Math.sin(t * 1.3);
     const temp = 21.6 - 0.0065 * this.alt + 0.05 * Math.sin(t * 0.7);
+    // Simulated IMU attitude: gentle sway on the pad, shake on burn, wider sway
+    // under the parachute — so the 3D model visibly follows the IMU in demo mode.
+    const sway = this.state === 0 ? 0.35 : this.state === 1 ? 0.5 : this.state === 2 ? 0.55 : this.state === 3 ? 1.3 : this.state === 4 ? 1.6 : 0.15;
+    const rollDeg = sway * (3.4 * Math.sin(t * 0.9) + 1.1 * Math.sin(t * 2.3 + 0.5));
+    const pitchDeg = sway * (2.6 * Math.sin(t * 0.7 + 1.1) + 0.8 * Math.sin(t * 1.9));
+    const yawDeg = (((t * (this.state === 4 ? 28 : 9)) % 360) + 360) % 360;
     return {
       type: 'telemetry',
       t: Date.now(),
@@ -295,6 +308,9 @@ export class DemoFlight {
       motor_on: false,
       rssi_dbm: Math.round((-61.5 + 3.5 * Math.sin(t * 0.8)) * 10) / 10,
       snr_db: Math.round((8.7 + 1.2 * Math.sin(t * 1.1)) * 100) / 100,
+      roll_deg: Math.round(rollDeg * 10) / 10,
+      pitch_deg: Math.round(pitchDeg * 10) / 10,
+      yaw_deg: Math.round(yawDeg * 10) / 10,
     };
   }
 }

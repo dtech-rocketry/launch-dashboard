@@ -53,7 +53,8 @@ STATE_NAMES = ["IDLE", "ARMED", "BURN", "COAST", "DESCENT", "LANDED"]
 CSV_HEADER = (
     "uptime_s,flight_state,battery_mv,vbus_mv,battery_percent,alt_m,peak_m,accel_g,"
     "baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,vsys_mv,"
-    "imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on,rssi_dbm,snr_db\n"
+    "imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on,roll_deg,pitch_deg,yaw_deg,"
+    "rssi_dbm,snr_db\n"
 )
 
 # Optional per-record keys carried through the telemetry JSON (None = absent).
@@ -62,6 +63,7 @@ SENSOR_KEYS = (
     "lat", "lon", "gps_alt_m", "vsys_mv", "imu_ok", "bme_ok", "pmu_ok",
     "lora_ok", "enc_count", "motor_on",
 )
+ATTITUDE_KEYS = ("roll_deg", "pitch_deg", "yaw_deg")
 LINK_KEYS = ("rssi_dbm", "snr_db")
 
 
@@ -78,7 +80,7 @@ def _blank_record(now_ms: int) -> dict:
         "accel_g": None,
         "uptime_s": None,
     }
-    for key in SENSOR_KEYS + LINK_KEYS:
+    for key in SENSOR_KEYS + ATTITUDE_KEYS + LINK_KEYS:
         rec[key] = None
     return rec
 
@@ -86,6 +88,57 @@ def _blank_record(now_ms: int) -> dict:
 # --------------------------------------------------------------------------
 # Telemetry parsing / formatting
 # --------------------------------------------------------------------------
+def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
+    """Parse the ground station's high-rate compact line.
+
+    Emitted for the flight computer's 17-byte binary frames (50 Hz)::
+
+        $F,<uptime_ms>,<state>,<alt_m>,<peak_m>,<accel_g>,<roll>,<pitch>,<yaw>,<rssi_dbm>,<snr_db>,<flags>
+
+    Returns only the fields carried by the fast frame (the caller overlays them
+    on the last full telemetry record), or ``None`` if the line is malformed.
+    ``flags`` bit0 = IMU ok, bits1-2 = GPS fix, bit4 = LoRa ok, bit5 = idle.
+    """
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    parts = [p.strip() for p in line.strip().split(",")]
+    if len(parts) < 12 or parts[0] != "$F":
+        return None
+    try:
+        uptime_ms = float(parts[1])
+        flight_state = int(round(float(parts[2])))
+        alt = float(parts[3])
+        peak = float(parts[4])
+        accel = float(parts[5])
+        roll = float(parts[6])
+        pitch = float(parts[7])
+        yaw = float(parts[8])
+        rssi = float(parts[9])
+        snr = float(parts[10])
+        flags = int(round(float(parts[11])))
+    except ValueError:
+        return None
+    if not 0 <= flight_state <= 5 or not math.isfinite(uptime_ms):
+        return None
+    return {
+        "type": "telemetry",
+        "t": now_ms,
+        "flight_state": flight_state,
+        "uptime_s": round(uptime_ms / 1000.0, 3),
+        "alt_m": round(alt, 2) if math.isfinite(alt) else None,
+        "peak_m": round(peak, 2) if math.isfinite(peak) else None,
+        "accel_g": round(accel, 3) if math.isfinite(accel) else None,
+        "roll_deg": round(roll, 1) if math.isfinite(roll) else None,
+        "pitch_deg": round(pitch, 1) if math.isfinite(pitch) else None,
+        "yaw_deg": round(yaw, 1) if math.isfinite(yaw) else None,
+        "rssi_dbm": round(rssi, 1) if math.isfinite(rssi) else None,
+        "snr_db": round(snr, 2) if math.isfinite(snr) else None,
+        "imu_ok": bool(flags & 0x01),
+        "gps_fix": (flags >> 1) & 0x03,
+        "lora_ok": bool(flags & 0x10),
+    }
+
+
 def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     """Parse one ground-station CSV line into a dashboard telemetry record.
 
@@ -98,6 +151,10 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     * 26 columns : 4 + ``alt_m,peak_m,accel_g,uptime_s`` + 16 live-sensor columns
       (``baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,
       vsys_mv,imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on``) + ``rssi_dbm,snr_db``
+    * 29 columns : 26-column layout + ``roll_deg,pitch_deg,yaw_deg`` before the
+      two link-metric columns
+
+    High-rate ``$F,...`` lines are handled by :func:`parse_fast_line`.
 
     Returns ``None`` for malformed lines so callers can safely ignore noise.
     """
@@ -197,7 +254,14 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
         rec["lora_ok"] = as_flag(parts[i + 13])
         rec["enc_count"] = as_int(parts[i + 14])
         rec["motor_on"] = as_flag(parts[i + 15])
-        parse_link(24)
+        if n >= 29:
+            # 29 columns: 16 live-sensor columns + roll,pitch,yaw + rssi,snr
+            for key, idx in (("roll_deg", 24), ("pitch_deg", 25), ("yaw_deg", 26)):
+                v = as_float(parts[idx])
+                rec[key] = None if v is None else round(v, 1)
+            parse_link(27)
+        else:
+            parse_link(24)
         return rec
     return None
 
@@ -229,6 +293,8 @@ def telemetry_to_csv(rec: dict) -> str:
                 flag(rec.get("pmu_ok")), flag(rec.get("lora_ok")),
                 "" if rec.get("enc_count") is None else str(int(rec["enc_count"])), flag(rec.get("motor_on")),
             ]
+            if rec.get("roll_deg") is not None:
+                cols += [num(rec.get("roll_deg"), ".1f"), num(rec.get("pitch_deg"), ".1f"), num(rec.get("yaw_deg"), ".1f")]
     if rec.get("rssi_dbm") is not None:
         cols += [f"{float(rec['rssi_dbm']):.1f}", f"{float(rec.get('snr_db') or 0.0):.2f}"]
     return ",".join(cols) + "\n"
@@ -262,6 +328,7 @@ def record_to_log_line(rec: dict) -> str:
             num("lat", ".7f"), num("lon", ".7f"), num("gps_alt_m", ".1f"),
             integer("vsys_mv"), flag("imu_ok"), flag("bme_ok"), flag("pmu_ok"), flag("lora_ok"),
             integer("enc_count"), flag("motor_on"),
+            num("roll_deg", ".1f"), num("pitch_deg", ".1f"), num("yaw_deg", ".1f"),
             num("rssi_dbm", ".1f"), num("snr_db", ".2f"),
         ]
     ) + "\n"
@@ -332,8 +399,15 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
         rec["lora_ok"] = bval(21)
         rec["enc_count"] = ival(22)
         rec["motor_on"] = bval(23)
-        rssi = fval(24)
-        snr = fval(25)
+        if len(parts) >= 29:
+            for key, idx in (("roll_deg", 24), ("pitch_deg", 25), ("yaw_deg", 26)):
+                v = fval(idx)
+                rec[key] = None if v is None else round(v, 1)
+            li = 27
+        else:
+            li = 24
+        rssi = fval(li)
+        snr = fval(li + 1)
         rec["rssi_dbm"] = None if rssi is None else round(rssi, 1)
         rec["snr_db"] = None if snr is None else round(snr, 2)
     return rec
@@ -438,6 +512,10 @@ class DemoFlight:
         baro = self.alt + 0.12 * math.sin(t * 2.1)
         press = 1013.25 * max(0.0, 1.0 - baro / 44330.0) ** 5.25588 + 0.03 * math.sin(t * 1.3)
         temp = 21.6 - 0.0065 * self.alt + 0.05 * math.sin(t * 0.7)
+        sway = {0: 0.35, 1: 0.5, 2: 0.55, 3: 1.3, 4: 1.6}.get(self.state, 0.15)
+        roll_deg = sway * (3.4 * math.sin(t * 0.9) + 1.1 * math.sin(t * 2.3 + 0.5))
+        pitch_deg = sway * (2.6 * math.sin(t * 0.7 + 1.1) + 0.8 * math.sin(t * 1.9))
+        yaw_deg = (t * (28 if self.state == 4 else 9)) % 360
         return {
             "type": "telemetry",
             "t": int(time.time() * 1000),
@@ -467,6 +545,9 @@ class DemoFlight:
             "motor_on": False,
             "rssi_dbm": round(-61.5 + 3.5 * math.sin(t * 0.8), 1),
             "snr_db": round(8.7 + 1.2 * math.sin(t * 1.1), 2),
+            "roll_deg": round(roll_deg, 1),
+            "pitch_deg": round(pitch_deg, 1),
+            "yaw_deg": round(yaw_deg, 1),
         }
 
     def _enter(self, state: int) -> None:
@@ -489,6 +570,7 @@ class Hub:
             "t": int(time.time() * 1000),
         }
         self._last_telemetry: dict | None = None
+        self.fc_port: str | None = None
         self._record_lock = threading.Lock()
         self._record_file = None
         if record_path:
@@ -615,6 +697,8 @@ class WinSerialPort:
         k32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(_CommTimeouts)]
         k32.ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
                                  ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        k32.WriteFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                                  ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
         k32.PurgeComm.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
 
@@ -652,6 +736,13 @@ class WinSerialPort:
             raise OSError(ctypes.get_last_error(), "ReadFile failed")
         return self._buf.raw[: n.value]
 
+    def write(self, data: bytes) -> None:
+        written = wintypes.DWORD(0)
+        if not self._k32.WriteFile(self._h, data, len(data), ctypes.byref(written), None):
+            raise OSError(ctypes.get_last_error(), "WriteFile failed")
+        if written.value != len(data):
+            raise OSError(0, f"short write ({written.value}/{len(data)} bytes)")
+
     def close(self) -> None:
         h = getattr(self, "_h", None)
         if h:
@@ -660,6 +751,36 @@ class WinSerialPort:
             except Exception:
                 pass
             self._h = None
+
+
+# Commands the dashboard can send to the flight computer over its USB serial
+# port (--fc-port, e.g. COM8). "zero" runs the FC's guided calibration: gyro
+# bias, resting up-vector, attitude trim (current pose = 0,0,0) and the
+# barometric pad zero (altitude = distance from pad, 0 at the pad).
+FC_ACTIONS = {
+    "zero": ["calibrate"],
+    "calibrate": ["calibrate"],
+}
+
+
+def run_fc_action(port: str | None, action: str) -> tuple[bool, str]:
+    cmds = FC_ACTIONS.get(action)
+    if not cmds:
+        return False, f"unknown action: {action!r}"
+    if not port:
+        return False, "no --fc-port configured (start dashboard.py with --fc-port COM8)"
+    try:
+        ser = WinSerialPort(port, 115200)
+    except OSError as exc:
+        return False, f"cannot open flight computer on {port}: {exc}"
+    try:
+        ser.write(("\n".join(cmds) + "\n").encode("ascii"))
+        time.sleep(0.05)
+    except OSError as exc:
+        return False, f"write to {port} failed: {exc}"
+    finally:
+        ser.close()
+    return True, f"sent {', '.join(cmds)} to flight computer on {port}"
 
 
 def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 115200) -> None:
@@ -677,6 +798,7 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
             time.sleep(0.1)
             ser.discard_input()  # skip any stale lines buffered while nobody was reading
             buf = b""
+            last_full: dict | None = None
             while not stop.is_set():
                 chunk = ser.read(512)
                 if not chunk:
@@ -684,8 +806,19 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
                 buf += chunk
                 while b"\n" in buf:
                     raw, buf = buf.split(b"\n", 1)
-                    rec = parse_telemetry_line(raw.decode("ascii", "replace"))
+                    text = raw.decode("ascii", "replace").strip()
+                    if text.startswith("$F,"):
+                        # 50 Hz compact binary frame: overlay its live fields on
+                        # the last full telemetry record (sensors, battery, GPS...).
+                        fast = parse_fast_line(text)
+                        if fast is not None:
+                            base = dict(last_full) if last_full is not None else _blank_record(fast["t"])
+                            base.update(fast)
+                            hub.publish(base)
+                        continue
+                    rec = parse_telemetry_line(text)
                     if rec is not None:
+                        last_full = rec
                         hub.publish(rec)
                 if len(buf) > 4096:
                     buf = b""
@@ -806,6 +939,24 @@ def make_handler(hub: Hub, stop: threading.Event):
             else:
                 self._send(404, b"not found\n", "text/plain; charset=utf-8")
 
+        def do_POST(self) -> None:  # noqa: N802 (http.server naming)
+            path = self.path.split("?", 1)[0]
+            if path != "/command":
+                self._send(404, b"not found\n", "text/plain; charset=utf-8")
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            body = self.rfile.read(length) if length > 0 else b"{}"
+            try:
+                req = json.loads(body.decode("utf-8") or "{}")
+            except (ValueError, UnicodeDecodeError):
+                req = {}
+            action = str(req.get("action", "")) if isinstance(req, dict) else ""
+            ok, detail = run_fc_action(hub.fc_port, action)
+            self._send(200, json.dumps({"ok": ok, "detail": detail}).encode("utf-8"), "application/json")
+
         def _serve_file(self, file: Path, ctype: str) -> None:
             try:
                 body = file.read_bytes()
@@ -858,6 +1009,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--gs-port", type=int, default=5005, help="ground station TCP port (default 5005)")
     p.add_argument("--serial", metavar="PORT",
                    help="read telemetry from the ground station's USB serial port (e.g. COM9) instead of Wi-Fi TCP")
+    p.add_argument("--fc-port", metavar="PORT",
+                   help="flight computer USB serial port (e.g. COM8) for dashboard commands such as the Zero button")
     p.add_argument("--bind", default="127.0.0.1", help="HTTP bind address (default 127.0.0.1)")
     p.add_argument("--http-port", type=int, default=8080, help="HTTP port for the dashboard (default 8080)")
     p.add_argument("--demo", action="store_true", help="serve a synthetic demo flight instead of the ground station")
@@ -871,6 +1024,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     stop = threading.Event()
     hub = Hub(record_path=args.record)
+    hub.fc_port = args.fc_port
 
     if args.demo:
         source_thread = threading.Thread(target=run_demo_source, args=(hub, stop), name="demo-source", daemon=True)
