@@ -555,6 +555,136 @@ class Hub:
 
 
 # --------------------------------------------------------------------------
+# Windows raw serial port (stdlib ctypes only) for --serial COMx mode
+# --------------------------------------------------------------------------
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    class _Dcb(ctypes.Structure):
+        _fields_ = [
+            ("DCBlength", wintypes.DWORD), ("BaudRate", wintypes.DWORD),
+            ("flags", wintypes.DWORD), ("wReserved", wintypes.WORD),
+            ("XonLim", wintypes.WORD), ("XoffLim", wintypes.WORD),
+            ("ByteSize", wintypes.BYTE), ("Parity", wintypes.BYTE),
+            ("StopBits", wintypes.BYTE), ("XonChar", ctypes.c_char),
+            ("XoffChar", ctypes.c_char), ("ErrorChar", ctypes.c_char),
+            ("EofChar", ctypes.c_char), ("EvtChar", ctypes.c_char),
+            ("wReserved1", wintypes.WORD),
+        ]
+
+    class _CommTimeouts(ctypes.Structure):
+        _fields_ = [
+            ("ReadIntervalTimeout", wintypes.DWORD),
+            ("ReadTotalTimeoutMultiplier", wintypes.DWORD),
+            ("ReadTotalTimeoutConstant", wintypes.DWORD),
+            ("WriteTotalTimeoutMultiplier", wintypes.DWORD),
+            ("WriteTotalTimeoutConstant", wintypes.DWORD),
+        ]
+
+
+class WinSerialPort:
+    """Minimal raw Win32 COM-port reader (no pyserial needed).
+
+    DTR/RTS flow control is left disabled so opening the port never toggles the
+    ESP32-S3 USB-Serial-JTAG reset/boot lines.
+    """
+
+    def __init__(self, port: str, baud: int = 115200) -> None:
+        if sys.platform != "win32":
+            raise OSError("--serial is only supported on Windows")
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._k32 = k32
+        k32.CreateFileW.restype = wintypes.HANDLE
+        k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                    wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        k32.GetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Dcb)]
+        k32.SetCommState.argtypes = [wintypes.HANDLE, ctypes.POINTER(_Dcb)]
+        k32.SetCommTimeouts.argtypes = [wintypes.HANDLE, ctypes.POINTER(_CommTimeouts)]
+        k32.ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        k32.PurgeComm.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+        handle = k32.CreateFileW("\\\\.\\" + port, 0x80000000 | 0x40000000, 0, None, 3, 0, None)
+        if not handle or handle == ctypes.c_void_p(-1).value:
+            raise OSError(ctypes.get_last_error(), f"cannot open {port}")
+        self._h = handle
+        try:
+            dcb = _Dcb()
+            dcb.DCBlength = ctypes.sizeof(_Dcb)
+            if not k32.GetCommState(handle, ctypes.byref(dcb)):
+                raise OSError(ctypes.get_last_error(), f"GetCommState failed on {port}")
+            dcb.BaudRate = baud
+            dcb.ByteSize = 8
+            dcb.Parity = 0  # NOPARITY
+            dcb.StopBits = 0  # ONESTOP
+            dcb.flags = 0x0001  # fBinary only: DTR/RTS control disabled, no reset pulse
+            if not k32.SetCommState(handle, ctypes.byref(dcb)):
+                raise OSError(ctypes.get_last_error(), f"SetCommState failed on {port}")
+            # Short reads: return after ~100 ms even with no data so the thread stays responsive.
+            timeouts = _CommTimeouts(50, 0, 100, 0, 0)
+            k32.SetCommTimeouts(handle, ctypes.byref(timeouts))
+            k32.PurgeComm(handle, 0x0001 | 0x0002 | 0x0004 | 0x0008)
+        except Exception:
+            self.close()
+            raise
+        self._buf = ctypes.create_string_buffer(1024)
+
+    def discard_input(self) -> None:
+        self._k32.PurgeComm(self._h, 0x0002 | 0x0008)  # RXABORT | RXCLEAR
+
+    def read(self, max_bytes: int = 512) -> bytes:
+        n = wintypes.DWORD(0)
+        if not self._k32.ReadFile(self._h, self._buf, min(max_bytes, len(self._buf)), ctypes.byref(n), None):
+            raise OSError(ctypes.get_last_error(), "ReadFile failed")
+        return self._buf.raw[: n.value]
+
+    def close(self) -> None:
+        h = getattr(self, "_h", None)
+        if h:
+            try:
+                self._k32.CloseHandle(h)
+            except Exception:
+                pass
+            self._h = None
+
+
+def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 115200) -> None:
+    """Read CSV telemetry lines from the ground station's USB port (e.g. COM9)."""
+    while not stop.is_set():
+        hub.publish_status("gs", "connecting", f"Connecting to ground station on USB {port}")
+        try:
+            ser = WinSerialPort(port, baud)
+        except OSError as exc:
+            hub.publish_status("gs", "disconnected", f"Ground station not reachable on USB {port} ({exc})")
+            stop.wait(2.0)
+            continue
+        try:
+            hub.publish_status("gs", "connected", f"Connected to ground station via USB {port} - LoRa downlink live")
+            time.sleep(0.1)
+            ser.discard_input()  # skip any stale lines buffered while nobody was reading
+            buf = b""
+            while not stop.is_set():
+                chunk = ser.read(512)
+                if not chunk:
+                    continue
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    rec = parse_telemetry_line(raw.decode("ascii", "replace"))
+                    if rec is not None:
+                        hub.publish(rec)
+                if len(buf) > 4096:
+                    buf = b""
+        except OSError as exc:
+            hub.publish_status("gs", "disconnected", f"USB serial {port} read failed ({exc})")
+        finally:
+            ser.close()
+        stop.wait(2.0)
+
+
+# --------------------------------------------------------------------------
 # Telemetry sources
 # --------------------------------------------------------------------------
 def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None:
@@ -709,6 +839,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Launch Dashboard bridge for the dtech-rocketry ground station")
     p.add_argument("--gs-host", default="192.168.71.1", help="ground station IP (default 192.168.71.1)")
     p.add_argument("--gs-port", type=int, default=5005, help="ground station TCP port (default 5005)")
+    p.add_argument("--serial", metavar="PORT",
+                   help="read telemetry from the ground station's USB serial port (e.g. COM9) instead of Wi-Fi TCP")
     p.add_argument("--bind", default="127.0.0.1", help="HTTP bind address (default 127.0.0.1)")
     p.add_argument("--http-port", type=int, default=8080, help="HTTP port for the dashboard (default 8080)")
     p.add_argument("--demo", action="store_true", help="serve a synthetic demo flight instead of the ground station")
@@ -729,6 +861,10 @@ def main(argv: list[str] | None = None) -> int:
         source_thread = threading.Thread(
             target=run_replay_source, args=(hub, args.replay, stop), name="replay-source", daemon=True
         )
+    elif args.serial:
+        source_thread = threading.Thread(
+            target=run_serial_source, args=(hub, args.serial, stop), name="serial-source", daemon=True
+        )
     else:
         source_thread = threading.Thread(
             target=run_gs_source, args=(hub, args.gs_host, args.gs_port, stop), name="gs-source", daemon=True
@@ -745,6 +881,8 @@ def main(argv: list[str] | None = None) -> int:
         mode = "DEMO (synthetic flight)"
     elif args.replay:
         mode = f"REPLAY {args.replay}"
+    elif args.serial:
+        mode = f"LIVE ground station on USB {args.serial} (LoRa downlink)"
     else:
         mode = f"LIVE ground station {args.gs_host}:{args.gs_port}"
     print(f"Launch Dashboard bridge: {mode}")
