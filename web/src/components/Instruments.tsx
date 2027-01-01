@@ -43,7 +43,10 @@ export function Metrics({ r }: { r?: Frame }) {
     </>
   );
 }
-export function Vehicle({ r }: { r?: Frame }) {
+export function Vehicle({ r, angle, stale }: { r?: Frame; angle: number | null; stale: boolean }) {
+  const [inspect, inspectBrakes] = useState(false);
+  const [preview, previewAngle] = useState<number | null>(null);
+  const shown = inspect && preview != null ? preview : angle;
   const [annotate, labels] = useState(false);
   const [section, setSection] = useState(false);
   const [wire, setWire] = useState(false);
@@ -51,7 +54,16 @@ export function Vehicle({ r }: { r?: Frame }) {
   return (
     <section className="vehicle">
       <h2>
-        Attitude <span className="grow" />
+        <button
+          aria-pressed={inspect}
+          onClick={() => {
+            inspectBrakes(!inspect);
+            previewAngle(null);
+          }}
+        >
+          Brakes
+        </button>
+        <span className="grow" />
         <button aria-pressed={annotate} onClick={() => labels(!annotate)}>
           Labels
         </button>
@@ -63,10 +75,12 @@ export function Vehicle({ r }: { r?: Frame }) {
         </button>
       </h2>
       <div className="model">
-        <RollScale roll={attitude ? r.yaw_deg : null} />
+        {!inspect && <RollScale roll={attitude ? r.yaw_deg : null} />}
         <Tape label="ALT / m" value={r?.alt_m} step={r?.alt_m != null && Math.abs(r.alt_m) > 300 ? 10 : 2} />
         <Tape label="V / m/s" value={r?.velocity} step={1} right />
         <RocketView
+          brake={shown}
+          focusBrakes={inspect}
           annotate={annotate}
           section={section}
           wire={wire}
@@ -75,8 +89,37 @@ export function Vehicle({ r }: { r?: Frame }) {
           yaw={attitude ? r.roll_deg : null}
         />
         <small>{attitude ? 'IMU · relative to pad' : 'Reference pose'}</small>
+        {inspect && (
+          <b className="brakeRead">
+            {preview != null
+              ? 'PREVIEW'
+              : angle == null
+                ? 'NO MAPPING / DATA'
+                : stale
+                  ? 'LAST KNOWN'
+                  : 'ENCODER EST.'}{' '}
+            {shown != null ? shown.toFixed(1) + ' deg' : ''}
+          </b>
+        )}
         <span>Pad +Z ↑</span>
       </div>
+      {inspect && (
+        <div className="brakePreview">
+          <button onClick={() => previewAngle(preview == null ? (angle ?? 0) : null)}>
+            {preview == null ? 'Preview' : 'End preview'}
+          </button>
+          <input
+            type="range"
+            aria-label="Preview flap angle"
+            min="0"
+            max="90"
+            value={shown ?? 0}
+            disabled={preview == null}
+            onChange={(e) => previewAngle(+e.target.value)}
+          />
+          <b>{r?.enc_count ?? '--'} ct</b>
+        </div>
+      )}
       <div className="angles">
         {['Roll', 'Pitch', 'Yaw'].map((a, i) => (
           <div key={a}>

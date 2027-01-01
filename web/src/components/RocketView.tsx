@@ -1,6 +1,9 @@
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 interface RocketViewProps {
+  brake: number | null;
+  focusBrakes: boolean;
   annotate: boolean;
   wire: boolean;
   section: boolean;
@@ -49,8 +52,9 @@ async function loadRkt(url: string): Promise<THREE.BufferGeometry> {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  geo.computeVertexNormals();
-  return geo;
+  const smooth = toCreasedNormals(geo, Math.PI / 5);
+  geo.dispose();
+  return smooth;
 }
 
 /* ------------------------------------------------------------------ *
@@ -121,13 +125,22 @@ function buildFallbackRocket(): {
   return { group, flaps, flapMat };
 }
 
-export function RocketView({ annotate, wire, section, roll, pitch, yaw }: RocketViewProps) {
+export function RocketView({
+  brake,
+  focusBrakes,
+  annotate,
+  wire,
+  section,
+  roll,
+  pitch,
+  yaw,
+}: RocketViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const targetRef = useRef({ annotate, wire, section, roll, pitch, yaw });
+  const targetRef = useRef({ brake, focusBrakes, annotate, wire, section, roll, pitch, yaw });
   useEffect(() => {
-    targetRef.current = { annotate, wire, section, roll, pitch, yaw };
-  }, [annotate, wire, section, roll, pitch, yaw]);
+    targetRef.current = { brake, focusBrakes, annotate, wire, section, roll, pitch, yaw };
+  }, [brake, focusBrakes, annotate, wire, section, roll, pitch, yaw]);
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
@@ -155,6 +168,10 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     const projected = new THREE.Vector3();
     const marks = [new THREE.Vector3(0, MODEL_HEIGHT, 0), new THREE.Vector3(), new THREE.Vector3()];
     let hasModel = false;
+    const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
+    let angle = 0,
+      focused = false;
+    let known = false;
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-3, 3, 3, -3, 0.1, 150);
     const target = new THREE.Vector3(0, 5.9, 0);
@@ -174,11 +191,11 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
 
     // Monochrome studio lights
     scene.add(new THREE.HemisphereLight(0xffffff, 0x050505, 1.1));
-    const key = new THREE.DirectionalLight(0xffffff, 2.5);
-    key.position.set(7, 14, 10);
+    const key = new THREE.DirectionalLight(0xffffff, 2.05);
+    key.position.set(-8, 6, 6);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffffff, 1.6);
-    rim.position.set(-9, 5, -7);
+    const rim = new THREE.DirectionalLight(0xffffff, 2.5);
+    rim.position.set(9, 3, -5);
     scene.add(rim);
 
     // attitude group: carries altitude position + IMU orientation (body→scene)
@@ -193,39 +210,13 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     attitude.add(visual);
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0xe9e9e9,
+      color: 0xdedede,
       metalness: 0.14,
-      roughness: 0.34,
+      roughness: 0.53,
       side: THREE.DoubleSide,
     });
-    // Paint in model coordinates so the markings follow the airframe during orbit and roll.
-    hullMat.onBeforeCompile = (shader) => {
-      shader.vertexShader =
-        'varying vec3 hullPoint;\n' +
-        shader.vertexShader.replace(
-          '#include <begin_vertex>',
-          '#include <begin_vertex>\nhullPoint=position;',
-        );
-      shader.fragmentShader =
-        'varying vec3 hullPoint;\n' +
-        shader.fragmentShader.replace(
-          '#include <color_fragment>',
-          `
-        #include <color_fragment>
-        float h=hullPoint.z / 4.9 + 0.5;
-        float radius=length(hullPoint.xy);
-        float paint=1.;
-        if(h>.852)paint=.19;
-        if(h<.18 && radius>.167)paint=.32;
-        if(h<.048)paint=.22;
-        if(abs(h-.83)<.005||abs(h-.785)<.018||abs(h-.24)<.009||abs(h-.214)<.004)paint=.065;
-        if(h>.29&&h<.68&&abs(hullPoint.x)<.02&&hullPoint.y>0.)paint=.08;
-        diffuseColor.rgb*=paint;
-      `,
-        );
-    };
     const flapMat = new THREE.MeshStandardMaterial({
-      color: 0x555555,
+      color: 0x999999,
       metalness: 0.45,
       roughness: 0.4,
       emissive: 0xffffff,
@@ -254,27 +245,8 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
         const assemblyGeo = await loadRkt(`${base}models/rocket.bin`);
         assemblyGeo.translate(-c[0], -c[1], -c[2]);
         assemblyGeo.scale(scale, scale, scale);
-        // Restore radial shading on the cylindrical skin without moving vertices.
-        const xyz = assemblyGeo.getAttribute('position');
-        const normals = assemblyGeo.getAttribute('normal');
-        for (let i = 0; i < xyz.count; i++) {
-          const x = xyz.getX(i),
-            y = xyz.getY(i),
-            radius = Math.hypot(x, y);
-          const fraction = xyz.getZ(i) / MODEL_HEIGHT + 0.5;
-          if (
-            fraction > 0.185 &&
-            fraction < 0.85 &&
-            radius / scale > 31 &&
-            radius / scale < 34.5 &&
-            Math.abs(normals.getZ(i)) < 0.8
-          ) {
-            normals.setXYZ(i, x / radius, y / radius, 0);
-          }
-        }
         const assembly = new THREE.Mesh(assemblyGeo, hullMat);
 
-        const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
         for (const f of meta.flaps || []) {
           const geo = await loadRkt(`${base}models/${f.file}`);
           geo.translate(-f.hingeCenterWorldMm[0], -f.hingeCenterWorldMm[1], -f.hingeCenterWorldMm[2]);
@@ -358,12 +330,12 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     const zoom = (event: WheelEvent) => {
       if (event.ctrlKey) return;
       event.preventDefault();
-      camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-event.deltaY * 0.001), 0.75, 4);
+      camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-event.deltaY * 0.001), 0.75, 8);
       camera.updateProjectionMatrix();
     };
     canvas.addEventListener('wheel', zoom, { passive: false });
     canvas.ondblclick = () => {
-      camera.zoom = 1;
+      camera.zoom = focused ? 5 : 1;
       camera.updateProjectionMatrix();
       camYaw = 0.42;
       camPitch = 0.07;
@@ -385,6 +357,19 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     const qYaw = new THREE.Quaternion();
     const qTarget = new THREE.Quaternion();
 
+    let rendered = true;
+    let dirty = true;
+    let previousWire = false,
+      previousSection = false,
+      previousLabels = false;
+    const invalidate = () => {
+      dirty = true;
+    };
+    canvas.addEventListener('pointermove', invalidate);
+    canvas.addEventListener('dblclick', invalidate);
+    canvas.addEventListener('wheel', invalidate);
+    const watch = new ResizeObserver(invalidate);
+    watch.observe(host);
     // Animation loop
     let lastT = performance.now();
     let raf = 0;
@@ -395,6 +380,25 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
       if (canvas.ownerDocument.hidden || W < 10) return;
 
       const tgt = targetRef.current;
+      if (focused !== tgt.focusBrakes) {
+        focused = tgt.focusBrakes;
+        camera.zoom = focused ? 5 : 1;
+        camera.updateProjectionMatrix();
+        dirty = true;
+      }
+      const desired = tgt.brake ?? 0;
+      if (hasModel && (dirty || !rendered || angle !== desired || known !== (tgt.brake != null))) {
+        known = tgt.brake != null;
+        angle =
+          tgt.brake == null || Math.abs(desired - angle) < 0.02
+            ? desired
+            : angle + (desired - angle) * (1 - Math.exp(-dt * 15));
+        for (const flap of flaps)
+          flap.pivot.setRotationFromAxisAngle(flap.axis, flap.sign * THREE.MathUtils.degToRad(angle));
+        canvas.dataset.flaps = String(flaps.length);
+        canvas.dataset.brakeAngle = tgt.brake == null ? 'unknown' : angle.toFixed(2);
+        dirty = true;
+      }
       hullMat.wireframe = flapMat.wireframe = tgt.wire;
       if (tgt.pitch != null && tgt.yaw != null && tgt.roll != null) {
         // Rocket convention: roll spins the rocket about its long axis (body Z,
@@ -411,8 +415,22 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
       } else {
         qTarget.identity();
       }
+      if (
+        !dirty &&
+        rendered === hasModel &&
+        previousWire === tgt.wire &&
+        previousSection === tgt.section &&
+        previousLabels === tgt.annotate &&
+        attitude.quaternion.angleTo(qTarget) < 0.0001
+      )
+        return;
+      dirty = false;
+      rendered = hasModel;
+      previousWire = tgt.wire;
+      previousSection = tgt.section;
+      previousLabels = tgt.annotate;
       attitude.quaternion.slerp(qTarget, 1 - Math.exp(-dt * 16));
-      target.set(0, MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
+      target.set(0, focused ? marks[1].y - 0.07 : MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
       placeCamera();
       plane.setFromNormalAndCoplanarPoint(normal.subVectors(target, camera.position).normalize(), target);
       renderer.clippingPlanes = tgt.section ? clips : emptyPlanes;
@@ -436,6 +454,10 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     return () => {
       disposed = true;
       host.ownerDocument.defaultView?.cancelAnimationFrame(raf);
+      watch.disconnect();
+      canvas.removeEventListener('pointermove', invalidate);
+      canvas.removeEventListener('dblclick', invalidate);
+      canvas.removeEventListener('wheel', invalidate);
       ro.disconnect();
       canvas.removeEventListener('wheel', zoom);
       canvas.ondblclick = null;

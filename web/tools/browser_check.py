@@ -36,6 +36,14 @@ def exercise(page, server, url, folder):
         page.get_by_title("Close").click()
         assert page.locator(".systems").bounding_box()["x"] < 5
         assert page.evaluate("document.documentElement.scrollWidth") == 1280
+    page.get_by_role("button", name="Brakes", exact=True).click()
+    page.get_by_role("button", name="Preview", exact=True).click()
+    page.get_by_label("Preview flap angle").fill("65")
+    page.wait_for_function("document.querySelector('.craft canvas').dataset.brakeAngle === '65.00'")
+    assert page.locator(".craft canvas").get_attribute("data-flaps") == "4"
+    page.get_by_role("button", name="End preview").click()
+    page.wait_for_function("document.querySelector('.craft canvas').dataset.brakeAngle === 'unknown'")
+    page.get_by_role("button", name="Brakes", exact=True).click()
     page.get_by_role("button", name="Labels").click()
     page.get_by_role("button", name="Section").click()
     page.wait_for_function("document.querySelector('.leaders path').hasAttribute('d')")

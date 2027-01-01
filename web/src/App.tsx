@@ -1,4 +1,5 @@
-﻿import { useEffect, useEffectEvent, useRef, useState, useCallback } from 'react';
+import { brakeAngle, type BrakeScale } from './lib/brakes';
+import { useEffect, useEffectEvent, useRef, useState, useCallback } from 'react';
 import {
   Sun,
   Moon,
@@ -32,6 +33,7 @@ export default function App() {
   const [layout, setLayout] = useState(() => localStorage.getItem('darc.layout') || 'Orbital');
   const [dock, setDock] = useState(() => localStorage.getItem('darc.dock') || 'Right');
   const [split, setSplit] = useState(() => Number(localStorage.getItem('darc.split')) || 66);
+  const [scale, setScale] = useState<BrakeScale | null>(null);
   const [day, theme] = useState(false);
   const [command, setCommand] = useState('Calibrate');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -243,6 +245,7 @@ export default function App() {
         style={{ '--chart': split + 'fr', '--craft': 100 - split + 'fr' } as React.CSSProperties}
       >
         <Station
+          brake={brakeAngle(r?.enc_count, scale)}
           session={session}
           index={index}
           day={day}
@@ -353,6 +356,51 @@ export default function App() {
           </button>
         </h2>
         <p>{session.detail}</p>
+        <details>
+          <summary>Airbrake encoder mapping</summary>
+          <p>
+            Enter measured linkage endpoints for this session. Linear estimate only. Recheck after an encoder
+            reset. This never drives the motor.
+          </p>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const values = new FormData(event.currentTarget);
+              const next = {
+                closed: Number(values.get('closed')),
+                open: Number(values.get('open')),
+                degrees: Number(values.get('angle')),
+              };
+              if (brakeAngle(next.closed, next) == null) {
+                alert('Check both count endpoints and the open angle.');
+                return;
+              }
+              setScale(next);
+            }}
+          >
+            <label className="setting">
+              Closed count
+              <input name="closed" required type="number" />
+            </label>
+            <label className="setting">
+              Open count
+              <input name="open" required type="number" />
+            </label>
+            <label className="setting">
+              Open angle (deg)
+              <input name="angle" step="any" min="0.1" max="90" required type="number" />
+            </label>
+            <button>Apply mapping</button>
+            <button type="button" onClick={() => setScale(null)}>
+              Remove mapping
+            </button>
+          </form>
+          <p>
+            {scale
+              ? 'Active / ' + scale.closed + ' to ' + scale.open + ' ct / ' + scale.degrees + ' deg'
+              : 'Unmapped / closed reference pose'}
+          </p>
+        </details>
         <label className="setting">
           Systems dock
           <select

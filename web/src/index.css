@@ -985,3 +985,32 @@ aside button:hover {
 .monitor .vehicle .model {
   min-height: 180px;
 }
+
+.brakeRead {
+  position: absolute;
+  top: 9px;
+  right: 12px;
+  color: white;
+  background: #000;
+  padding: 2px;
+  pointer-events: none;
+}
+.brakePreview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--grid);
+}
+.brakePreview input {
+  min-width: 30px;
+  flex: 1;
+  accent-color: var(--text);
+}
+summary {
+  cursor: pointer;
+}
+.setting input[type='number'] {
+  max-width: 120px;
+  padding: 6px;
+}

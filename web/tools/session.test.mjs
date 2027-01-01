@@ -67,3 +67,16 @@ test('one report per landing, preserving last known position without inventing t
   assert.equal(s.reports[1].fix, null);
   assert.equal(s.reports[1].high, 1);
 });
+
+test('encoder scale supports either direction and refuses extrapolation', async () => {
+  const built = await build({ input: 'src/lib/brakes.ts', write: false });
+  const { brakeAngle } = await import(
+    'data:text/javascript;base64,' + Buffer.from(built.output[0].code).toString('base64')
+  );
+  const scale = { closed: 100, open: -20, degrees: 60 };
+  assert.equal(brakeAngle(40, scale), 30);
+  assert.equal(brakeAngle(101, scale), null);
+  assert.equal(brakeAngle(40, null), null);
+  assert.equal(brakeAngle(null, scale), null);
+  assert.equal(brakeAngle(0, { closed: 0, open: 200, degrees: 50 }), 0);
+});

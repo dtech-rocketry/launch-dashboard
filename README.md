@@ -67,7 +67,7 @@ On narrow windows, scroll from plots to vehicle to system data.
 Choose a center view with the **Vehicle** selector. Use **Pop out** to open a synchronized
 window, move it to another display and use Fullscreen. Keep the main dashboard open.
 Views share the feed and review cursor. Allow dashboard pop-ups if prompted. The vehicle
-supports wheel zoom and double-click reset. Grayscale markings are illustrative.
+supports wheel zoom and double-click reset. The model uses monochrome shading.
 
 - **Landing map** plots valid fixes on a north-up local grid using a short-distance
   approximation. The square is the first retained fix for this flight. The dot is the latest
@@ -84,6 +84,26 @@ supports wheel zoom and double-click reset. Grayscale markings are illustrative.
   Download a standalone HTML report before clearing or reloading. Open it locally to print
   or save as PDF. Treat exported coordinates as private.
 
+## CAD source and rendering
+
+The assembly is rebuilt from the 797,249-triangle static assembly in
+[d.arc-25-26](https://github.com/dtech-rocketry/d.arc-25-26/tree/main/Dashboard/models).
+Run `python web/tools/build_cad.py static-assembly.stl web/public/models/rocket.bin`
+with NumPy, SciPy and fast-simplification installed, then rebuild the frontend.
+The converter simplifies each connected component separately, checks bounds, and preserves
+the supplied model coordinate system. The viewer smooths normals across shallow angles
+and preserves hard creases. Existing airbrake meshes remain separate.
+
+### Airbrake inspection
+
+Choose **Vehicle > Brakes** to inspect all four CAD hinges. **Preview** rotates the
+flaps on screen only. End the preview to return to the incoming encoder readings.
+For a linear estimate, enter measured closed and open counts and the measured open
+angle in **Session tools > Airbrake encoder mapping**. Counts can increase or decrease.
+Mapping lasts for the session. Check it again after any encoder reset or source change.
+Missing or out-of-range readings leave the model in a reference pose. Neither the
+preview nor the mapping sends commands.
+
 ## Using the console
 
 - Check the source and link before interpreting measurements. A connected transport waits for a
@@ -93,11 +113,11 @@ supports wheel zoom and double-click reset. Grayscale markings are illustrative.
   computer uptime. Chart time is seconds from the first received frame. Vertical speed is derived
   from altitude. A gap over 500 ms breaks the trace and resets the velocity filter.
 - The vehicle uses the supplied CAD mesh. Drag to orbit, or toggle wireframe. With no valid attitude,
-  a reference pose is displayed. Flaps are static because encoder counts alone do not specify angles.
+  a reference pose is displayed. Flaps use the optional display mapping described above.
 - Choose a time window, drag the plot or scrub the slider with arrow keys. Event buttons jump to
   phase transitions and gaps. During review, live collection continues in the background.
   **Return to feed** exits review. **Frame** shows normalized telemetry and derived fields.
-- **Open CSV** loads a bridge recording locally. **Session tools ? Compare CSV** overlays a
+- **Open CSV** loads a bridge recording locally. **Session tools > Compare CSV** overlays a
   dashed reference aligned to each recording's first sample. Click its label to remove it.
   Use recordings from one flight per file. The browser importer requires numeric uptime and state.
 - **CSV** downloads retained rows. **Export window** restricts export to the visible time range.
