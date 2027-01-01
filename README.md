@@ -1,11 +1,8 @@
 # launch-dashboard
 
-**Launch Control** — a monochrome (black / white) desktop mission console for the dtech-rocketry
-rocket, built with **shadcn/ui** (Radix primitives + Tailwind CSS v4) and a live WebGL 3D vehicle
-view. Everything fits on one desktop screen: on windows at least 1000×600 the console is laid out on a
-fixed 1560×860 design surface and CSS-scaled to fit (e.g. 1366×650, 1440×720, 1536×740, 1280×720) —
-no scrolling, no overlapping cards; larger windows (≥1560×860) get the fluid full-size layout, and
-narrow/mobile viewports (<1000 px) fall back to a stacked, scrolling layout.
+**D.ARC Mission Control** is an offline-capable React console served by the local Python bridge.
+The desktop uses a responsive instrument strip and three resizable columns. Narrow screens stack
+the profile, vehicle and system panels. Run `python dashboard.py --demo` for a synthetic flight.
 
 ```
 Flight computer ──LoRa 915 MHz / SF6 / 500 kHz / CR 4/5 / +22 dBm──▶ Ground station
@@ -17,7 +14,7 @@ Flight computer ──LoRa 915 MHz / SF6 / 500 kHz / CR 4/5 / +22 dBm──▶ G
                                                                      dashboard.py  (Python stdlib bridge)
                                                                              │ Server-Sent Events (JSON)
                                                                              ▼
-                                                                     dist/  (built shadcn/ui React app)
+                                                                     dist/  (built React app)
 ```
 
 The **rocket → ground-station hop is LoRa**. The XIAO ground station hands the decoded telemetry
@@ -47,24 +44,39 @@ terminal open; Ctrl+C stops it.
 Appending `#demo` to the URL (e.g. `http://localhost:8080/#demo`) runs the in-browser demo flight
 regardless of the bridge source.
 
-## The console (single desktop view)
+## Using the console
 
-| Panel | Contents |
-|---|---|
-| Top bar | LIVE / DEMO / REPLAY / OFFLINE badge, bridge detail, LoRa RSSI / SNR, FC uptime, mission clock `T+mm:ss.s` counting from liftoff |
-| Flight state | Large state word (IDLE → ARMED → BURN → COAST → DESCENT → LANDED), phase stepper, time in state, packets, rate |
-| Event log | State transitions, liftoff, burnout, apogee, touchdown, link loss/restore — scrollable |
-| Vehicle · 3D | WebGL rocket (three.js) using the team's real rocket STL (`web/public/models/rocket.bin`, decimated from `static-assembly.stl`, plus 4 hinged airbrake flaps). Its orientation follows the flight computer's IMU attitude quaternion (roll / pitch / yaw in telemetry, slerped); rises against the altitude ruler, engine flame + glow on BURN, flaps deploy in COAST/DESCENT, parachute canopy in DESCENT. Drag to orbit. |
-| Altitude profile | Canvas chart: distance from pad vs mission time, area fill, dashed apogee line, current-point chip, nice-number axes |
-| KPI tiles | Distance from pad, apogee, derived vertical speed, vertical acceleration, battery / USB, link status with packet age |
-| Live sensors | IMU accel + roll/pitch (OK / **FAULTY**), BME280 barometer + temperature, GPS fix / satellites used & in view / lat-lon / altitude, AXP2101 power, SX1262 RSSI + SNR bar, encoder + motor |
-| Flight summary | Max altitude, max speed, max acceleration, min battery |
-| Actions | Demo flight (in-browser), **Calibrate** (runs the FC `calibrate` routine over `--fc-port`: gyro bias, resting up-vector, attitude trim 0,0,0 and baro pad zero → distance from pad), Download CSV, Clear |
+- Check the source and link before interpreting measurements. A connected transport waits for a
+  new packet. After three seconds of silence readings are marked last known. The bridge expires
+  slower sensor fields after three seconds even when compact frames continue.
+- The mission clock starts at the first observed burn frame. Without a burn observation it shows
+  computer uptime. Chart time is seconds from the first received frame. Vertical speed is derived
+  from altitude. A gap over 500 ms breaks the trace and resets the velocity filter.
+- The vehicle uses the supplied CAD mesh. Drag to orbit, or toggle wireframe. With no valid attitude,
+  a reference pose is displayed. Flaps are static because encoder counts alone do not specify angles.
+- Choose a time window, drag the plot or scrub the slider with arrow keys. Event buttons jump to
+  phase transitions and gaps. During review, live collection continues in the background.
+  **Return to feed** exits review. **Frame** shows normalized telemetry and derived fields.
+- **Open CSV** loads a bridge recording locally. **Session tools ? Compare CSV** overlays an
+  orange reference aligned to each recording's first sample. Click its label to remove it.
+  Use recordings from one flight per file. The browser importer requires numeric uptime and state.
+- **CSV** downloads retained rows. **Export window** restricts export to the visible time range.
+  The browser drops 10,000 oldest frames when the buffer exceeds 200,000, with a visible warning.
+  Larger imports are rejected. Use `--record` from startup for a persistent archive. Recording
+  status indicates an open bridge log and does not certify radio delivery or disk integrity.
+- **Session tools** also contains guarded clear and calibration actions. Calibration requires a
+  receiving ground station in IDLE. A sent command does not confirm hardware completion.
 
-**Styling:** pure black background, white foreground, zero chroma — every shadcn/ui theme token is
-`oklch(n 0 0)`. Components live in `web/src/components/ui/` (`button`, `card`, `badge`, `progress`,
-`separator`, `scroll-area`, `tooltip` — generated by the shadcn CLI with the `radix/nova` preset).
-Fonts: Geist + Geist Mono (bundled, offline).
+## Integration and verification
+
+[Recording v1](contracts/recording-v1.csv) is the reference fixture shared by Python and frontend
+tests. It specifies the dashboard exchange format, separate from radio packets. Blank sensor
+fields mean unknown, boolean flags use 0/1 and time is in seconds. Simulators and analysis tools
+can use these headers for exchange. The simulator, firmware and radio protocol are versioned
+independently. Verify compatibility against real captures before field use.
+
+Run `python -m unittest` at the repository root. In `web`, run `npm ci`, `npm test`,
+`npm run lint` and `npm run build`. Commit the regenerated dist files with source changes.
 
 ## Telemetry formats (wire → bridge)
 
@@ -95,7 +107,7 @@ $F,<uptime_ms>,<state>,<alt_m>,<peak_m>,<accel_g>,<roll>,<pitch>,<yaw>,<rssi_dbm
 
 The bridge overlays those live fields (distance from pad, peak, accel, attitude, RSSI/SNR, sensor
 flags) on the last full record, so browser clients receive ~50 updates/s; the UI re-renders at most
-~16 Hz and the event log / CSV keep every frame. `alt_m` is **distance from the pad zero point**
+~16 Hz and the UI retains a bounded history. `alt_m` is **distance from the pad zero point**
 (barometric, 0 right after `calibrate` / `zero` / `altitude 0`). `flags` bit0 = IMU ok, bits1-2 = GPS
 fix, bit4 = LoRa ok, bit5 = idle.
 
@@ -149,9 +161,9 @@ npm run dev            # vite dev server on :5173, proxies /events + /healthz to
 | File | Purpose |
 |---|---|
 | `dashboard.py` | Stdlib bridge: TCP / USB-serial source → SSE hub + HTTP server for `dist/` |
-| `test_dashboard.py` | 25 unit/integration tests (CSV layouts, fast `$F` frames, log round-trips, demo physics, hub, GS source, replay, HTTP+SSE+assets) |
-| `dist/` | Built shadcn/ui dashboard (index.html + hashed assets), committed for zero-install use |
-| `web/` | React + shadcn/ui source (`src/App.tsx`, `src/components/RocketView.tsx`, `src/components/AltitudeChart.tsx`, `src/hooks/use-dashboard.ts`, `src/lib/telemetry.ts`, `src/components/ui/*`) |
+| `test_dashboard.py` | Python unit/integration tests (CSV layouts, fast `$F` frames, log round-trips, demo physics, hub, GS source, replay, HTTP+SSE+assets) |
+| `dist/` | Built React dashboard (index.html + hashed assets), committed for zero-install use |
+| `web/` | React source (`src/App.tsx`, `src/components/RocketView.tsx`, `src/components/AltitudeChart.tsx`, `src/hooks/use-dashboard.ts`, `src/lib/telemetry.ts`, `src/components/ui/*`) |
 | `web/public/models/` | Real rocket mesh assets (`rocket.bin`, `flap-0..3.bin`, `rocket.json` hinges/axes/centers) loaded by the 3D view |
 | `web/tools/simplify-stl.mjs` | STL → compact `RKT1` binary decimator (vertex clustering) used to build `web/public/models/` from `static-assembly.stl` |
 
@@ -159,10 +171,10 @@ Run the Python tests with `python test_dashboard.py -v`.
 
 ## Troubleshooting
 
-* **Standby banner "Waiting for the ground station"** — the bridge cannot reach the ground station.
+* **Connecting or disconnected** — the bridge cannot reach the ground station.
   In USB mode check the COM port (`--serial COM9`; Device Manager → Ports); in Wi-Fi mode the laptop
   must be joined to `RocketGS`. The bridge retries every 2 s; no restart needed.
-* **IMU card shows FAULTY** — known QMI8658A errata: old firmware wrote `CTRL1 = 0x40`, which locks
+* **IMU shows FAULT** — known QMI8658A errata: old firmware wrote `CTRL1 = 0x40`, which locks
   the chip's register interface (`WHO_AM_I` reads `0x3E`) until it is power-cycled. Current
   `FlightComputerSim` firmware uses the safe read-modify-write (`CTRL1 |= 0x40` → `0x60`), sets ±8 g,
   and decodes the samples little-endian (empirically the QMI8658 output is LE even with bit 5 set).

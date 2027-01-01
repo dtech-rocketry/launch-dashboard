@@ -1,0 +1,73 @@
+﻿"""Optional browser smoke test. Run with Playwright and Microsoft Edge installed."""
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def exercise(page, server, url, folder):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_default_timeout(8000)
+    page.goto(url)
+    page.get_by_text("RECEIVING", exact=True).wait_for()
+    page.wait_for_timeout(1200)
+    for width, height in [(1920, 1080), (1366, 650), (1280, 720), (1000, 600), (390, 844)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        page.wait_for_timeout(180)
+        assert page.evaluate("document.documentElement.scrollWidth") == width
+        if width >= 1000:
+            assert page.evaluate("document.documentElement.scrollHeight") == height
+    page.set_viewport_size(dict(width=1280, height=720))
+    page.get_by_title("Toggle daylight").click()
+    page.get_by_title("Toggle wireframe").click()
+    page.get_by_title("Play or pause").click()
+    page.get_by_text("Return to feed").click()
+    with page.expect_download() as saved:
+        page.get_by_title("Download retained CSV").click()
+    path = Path(folder) / "check.csv"
+    saved.value.save_as(path)
+    page.locator("input[type=file]").set_input_files(path)
+    page.get_by_text("Return to feed").wait_for()
+    page.get_by_title("Session tools").click()
+    page.get_by_text("Compare CSV").click()
+    page.locator("input[type=file]").set_input_files(path)
+    page.get_by_text("Orange", exact=False).wait_for()
+    page.get_by_text("Return to feed").click()
+    page.get_by_text("Demo flight", exact=True).click()
+    page.get_by_text("Exit demo").click()
+    server.terminate()
+    page.get_by_text("DISCONNECTED", exact=False).first.wait_for()
+    assert "DISCONNECTED" in page.locator("aside").inner_text()
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    args = [sys.executable, "dashboard.py", "--demo", "--no-browser", "--http-port", str(port)]
+    with subprocess.Popen(args, cwd=ROOT) as server, tempfile.TemporaryDirectory() as folder:
+        try:
+            for _ in range(30):
+                try:
+                    with urlopen(url + "/healthz", timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            with sync_playwright() as engine:
+                browser = engine.chromium.launch(channel="msedge", args=["--enable-unsafe-swiftshader"])
+                exercise(browser.new_page(), server, url, folder)
+                browser.close()
+                print("Browser checks passed")
+        finally:
+            if server.poll() is None:
+                server.terminate()

@@ -1,0 +1,3 @@
+uptime_s,flight_state,battery_mv,vbus_mv,battery_percent,alt_m,peak_m,accel_g,baro_m,temp_c,press_hpa,gps_fix,gps_sats,gps_view,lat,lon,gps_alt_m,vsys_mv,imu_ok,bme_ok,pmu_ok,lora_ok,enc_count,motor_on,roll_deg,pitch_deg,yaw_deg,rssi_dbm,snr_db
+0.00,1,4050,5000,81,0.00,0.00,0.000,,,,,,,,,,,,,,,,,,,,,
+0.10,2,4040,5000,80,0.25,0.25,3.000,,,,,,,,,,,,,,,,,,,,,

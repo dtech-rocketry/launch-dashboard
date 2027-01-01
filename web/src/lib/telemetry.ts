@@ -17,9 +17,9 @@ export const STALE_MS = 3000;
 export interface TelemetryRecord {
   type: 'telemetry';
   t: number;
-  flight_state: number;
-  battery_mv: number;
-  vbus_mv: number;
+  flight_state: number | null;
+  battery_mv: number | null;
+  vbus_mv: number | null;
   battery_percent: number | null;
   alt_m: number | null;
   peak_m: number | null;
@@ -66,9 +66,9 @@ export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryReco
   return {
     type: 'telemetry',
     t: num(raw.t) ?? Date.now(),
-    flight_state: clampInt(raw.flight_state ?? 0, 0, 5),
-    battery_mv: num(raw.battery_mv) ?? 0,
-    vbus_mv: num(raw.vbus_mv) ?? 0,
+    flight_state: raw.flight_state != null && Number.isInteger(raw.flight_state) && raw.flight_state >= 0 && raw.flight_state <= 5 ? raw.flight_state : null,
+    battery_mv: num(raw.battery_mv),
+    vbus_mv: num(raw.vbus_mv),
     battery_percent: num(raw.battery_percent),
     alt_m: num(raw.alt_m),
     peak_m: num(raw.peak_m),
