@@ -1,13 +1,12 @@
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { Badge } from '@/components/ui/badge';
-import { fmtNum } from '@/lib/telemetry';
-
 interface RocketViewProps {
-  state: number | null;
-  altitude: number | null;
-  peak: number;
-  yMax: number;
+  brake: number | null;
+  focusBrakes: boolean;
+  annotate: boolean;
+  wire: boolean;
+  section: boolean;
   /**
    * IMU attitude estimate in degrees, relative to the calibrated pad pose,
    * using the rocket convention: roll = spin about the rocket's long axis
@@ -20,7 +19,6 @@ interface RocketViewProps {
 
 /** Rocket length in world units; the model tail sits at y=0, nose at y=MODEL_HEIGHT. */
 const MODEL_HEIGHT = 4.9;
-const ASCENT = 5.6;
 
 /* ------------------------------------------------------------------ *
  *  Real rocket mesh (decimated from the team's static-assembly.stl,
@@ -54,14 +52,19 @@ async function loadRkt(url: string): Promise<THREE.BufferGeometry> {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  geo.computeVertexNormals();
-  return geo;
+  const smooth = toCreasedNormals(geo, Math.PI / 5);
+  geo.dispose();
+  return smooth;
 }
 
 /* ------------------------------------------------------------------ *
  *  Procedural fallback rocket (only used if the model assets fail to load)
  * ------------------------------------------------------------------ */
-function buildFallbackRocket(): { group: THREE.Group; flaps: THREE.Group[]; flapMat: THREE.MeshStandardMaterial } {
+function buildFallbackRocket(): {
+  group: THREE.Group;
+  flaps: THREE.Group[];
+  flapMat: THREE.MeshStandardMaterial;
+} {
   const group = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, metalness: 0.4, roughness: 0.3 });
   const noseMat = new THREE.MeshStandardMaterial({ color: 0x121212, metalness: 0.5, roughness: 0.35 });
@@ -122,39 +125,22 @@ function buildFallbackRocket(): { group: THREE.Group; flaps: THREE.Group[]; flap
   return { group, flaps, flapMat };
 }
 
-export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: RocketViewProps) {
+export function RocketView({
+  brake,
+  focusBrakes,
+  annotate,
+  wire,
+  section,
+  roll,
+  pitch,
+  yaw,
+}: RocketViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const markerRef = useRef<HTMLDivElement>(null);
-  const targetRef = useRef({
-    state: 0,
-    alt: 0,
-    yMax: 25,
-    hasAtt: false,
-    roll: 0,
-    pitch: 0,
-    yaw: 0,
-  });
-
-  const hasAtt = roll != null && pitch != null && yaw != null;
-
-  // Keep the animation loop fed with the latest telemetry without re-creating the scene.
+  const targetRef = useRef({ brake, focusBrakes, annotate, wire, section, roll, pitch, yaw });
   useEffect(() => {
-    targetRef.current = {
-      state: state ?? 0,
-      alt: altitude ?? 0,
-      yMax: Math.max(yMax, 1),
-      hasAtt: roll != null && pitch != null && yaw != null,
-      roll: roll ?? 0,
-      pitch: pitch ?? 0,
-      yaw: yaw ?? 0,
-    };
-    if (markerRef.current) {
-      const pct = yMax > 0 ? Math.max(0, Math.min(1, (altitude ?? 0) / yMax)) : 0;
-      markerRef.current.style.top = `${(100 - pct * 100).toFixed(2)}%`;
-    }
-  }, [state, altitude, yMax, roll, pitch, yaw]);
-
+    targetRef.current = { brake, focusBrakes, annotate, wire, section, roll, pitch, yaw };
+  }, [brake, focusBrakes, annotate, wire, section, roll, pitch, yaw]);
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
@@ -162,19 +148,39 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
 
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
     } catch {
+      host.dataset.error = 'WebGL unavailable';
       return;
     }
+    renderer.localClippingEnabled = true;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     let disposed = false;
+    const labelLines = host.querySelectorAll<SVGPathElement>('path');
+    const labelText = host.querySelectorAll<SVGTextElement>('text');
+    const projected = new THREE.Vector3();
+    const marks = [new THREE.Vector3(0, MODEL_HEIGHT, 0), new THREE.Vector3(), new THREE.Vector3()];
+    let hasModel = false;
+    const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
+    let angle = 0,
+      focused = false;
+    let known = false;
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150);
+    const camera = new THREE.OrthographicCamera(-3, 3, 3, -3, 0.1, 150);
     const target = new THREE.Vector3(0, 5.9, 0);
     let camYaw = 0.42;
     let camPitch = 0.07;
+    const plane = new THREE.Plane();
+    const normal = new THREE.Vector3();
+    const clips = [plane];
+    const emptyPlanes: THREE.Plane[] = [];
     const placeCamera = () => {
       const r = 20.5;
       const y = Math.sin(camPitch) * r;
@@ -184,42 +190,13 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     };
 
     // Monochrome studio lights
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x050505, 0.8));
-    const key = new THREE.DirectionalLight(0xffffff, 1.7);
-    key.position.set(7, 14, 10);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x050505, 1.1));
+    const key = new THREE.DirectionalLight(0xffffff, 2.05);
+    key.position.set(-8, 6, 6);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.6);
-    rim.position.set(-9, 5, -7);
+    const rim = new THREE.DirectionalLight(0xffffff, 2.5);
+    rim.position.set(9, 3, -5);
     scene.add(rim);
-
-    // Stars
-    const starPos: number[] = [];
-    for (let i = 0; i < 260; i++) {
-      starPos.push((Math.random() - 0.5) * 80, Math.random() * 36 - 2, -Math.random() * 45 - 12);
-    }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
-    scene.add(
-      new THREE.Points(
-        starGeo,
-        new THREE.PointsMaterial({ color: 0xffffff, size: 0.22, transparent: true, opacity: 0.7, depthWrite: false }),
-      ),
-    );
-
-    // Pad + accent ring
-    const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.3, 2.5, 0.22, 44),
-      new THREE.MeshStandardMaterial({ color: 0x161616, metalness: 0.4, roughness: 0.6 }),
-    );
-    pad.position.y = -0.11;
-    scene.add(pad);
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(1.95, 0.04, 10, 64),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }),
-    );
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 0.02;
-    scene.add(ring);
 
     // attitude group: carries altitude position + IMU orientation (body→scene)
     const attitude = new THREE.Group();
@@ -233,17 +210,17 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     attitude.add(visual);
 
     const hullMat = new THREE.MeshStandardMaterial({
-      color: 0xe9e9e9,
-      metalness: 0.35,
-      roughness: 0.42,
+      color: 0xdedede,
+      metalness: 0.14,
+      roughness: 0.53,
       side: THREE.DoubleSide,
     });
     const flapMat = new THREE.MeshStandardMaterial({
-      color: 0xc4c4c4,
+      color: 0x999999,
       metalness: 0.45,
       roughness: 0.4,
       emissive: 0xffffff,
-      emissiveIntensity: 0.08,
+      emissiveIntensity: 0.015,
       side: THREE.DoubleSide,
     });
 
@@ -253,63 +230,6 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     const fb = buildFallbackRocket();
     fb.group.rotation.x = Math.PI / 2;
     visual.add(fb.group);
-    let fallbackActive = true;
-    let realFlaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
-
-    // Engine flame + light (tail at y = 0 in attitude space)
-    const flame = new THREE.Mesh(
-      new THREE.ConeGeometry(0.36, 1.8, 20, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xdddddd, transparent: true, opacity: 0.8, depthWrite: false }),
-    );
-    flame.rotation.x = Math.PI;
-    flame.position.y = -0.65;
-    flame.visible = false;
-    const flameInner = new THREE.Mesh(
-      new THREE.ConeGeometry(0.2, 1.15, 16, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthWrite: false }),
-    );
-    flameInner.rotation.x = Math.PI;
-    flameInner.position.y = -0.45;
-    flameInner.visible = false;
-    const glow = new THREE.PointLight(0xffffff, 0, 12, 2);
-    glow.position.set(0, -0.9, 0);
-    attitude.add(flame, flameInner, glow);
-
-    // Parachute (shown in DESCENT): canopy above the nose + 8 risers
-    const chute = new THREE.Group();
-    const CHUTE_Y = MODEL_HEIGHT + 1.9;
-    const CHUTE_R = 1.7;
-    const canopy = new THREE.Mesh(
-      new THREE.SphereGeometry(CHUTE_R, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.42),
-      new THREE.MeshStandardMaterial({
-        color: 0xf0f0f0,
-        roughness: 0.8,
-        metalness: 0.05,
-        side: THREE.DoubleSide,
-        emissive: 0x1a1a1a,
-        emissiveIntensity: 0.4,
-      }),
-    );
-    canopy.position.y = CHUTE_Y;
-    chute.add(canopy);
-    const riserPts: THREE.Vector3[] = [];
-    const rr = CHUTE_R * Math.sin(Math.PI * 0.42);
-    const ry = CHUTE_Y + CHUTE_R * Math.cos(Math.PI * 0.42);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      riserPts.push(
-        new THREE.Vector3(Math.cos(a) * rr, ry, Math.sin(a) * rr),
-        new THREE.Vector3(0, MODEL_HEIGHT + 0.05, 0),
-      );
-    }
-    chute.add(
-      new THREE.LineSegments(
-        new THREE.BufferGeometry().setFromPoints(riserPts),
-        new THREE.LineBasicMaterial({ color: 0xcfcfcf, transparent: true, opacity: 0.6 }),
-      ),
-    );
-    chute.visible = false;
-    attitude.add(chute);
 
     // Load the team's real rocket assembly + airbrake flaps (decimated STL -> RKT1)
     (async () => {
@@ -327,7 +247,6 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
         assemblyGeo.scale(scale, scale, scale);
         const assembly = new THREE.Mesh(assemblyGeo, hullMat);
 
-        const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
         for (const f of meta.flaps || []) {
           const geo = await loadRkt(`${base}models/${f.file}`);
           geo.translate(-f.hingeCenterWorldMm[0], -f.hingeCenterWorldMm[1], -f.hingeCenterWorldMm[2]);
@@ -341,7 +260,11 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
           pivot.add(new THREE.Mesh(geo, flapMat));
           flaps.push({
             pivot,
-            axis: new THREE.Vector3(f.hingeAxisWorld[0], f.hingeAxisWorld[1], f.hingeAxisWorld[2]).normalize(),
+            axis: new THREE.Vector3(
+              f.hingeAxisWorld[0],
+              f.hingeAxisWorld[1],
+              f.hingeAxisWorld[2],
+            ).normalize(),
             sign: Number(f.openRotationSign || 1),
           });
         }
@@ -351,10 +274,11 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
         visual.remove(fb.group);
         visual.position.y = MODEL_HEIGHT / 2; // model is centred on z=0 -> centre at y = L/2
         visual.add(assembly);
+        marks[1].set(0, MODEL_HEIGHT / 2 + (flaps[0]?.pivot.position.z ?? 0), 0);
+        hasModel = true;
         for (const f of flaps) visual.add(f.pivot);
-        realFlaps = flaps;
-        fallbackActive = false;
       } catch {
+        if (!disposed) host.dataset.error = 'Fallback geometry';
         // keep the procedural fallback (e.g. opened without the models folder)
       }
     })();
@@ -368,7 +292,8 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
       W = rect.width;
       H = rect.height;
       renderer.setSize(W, H, false);
-      camera.aspect = W / H;
+      camera.right = (3 * W) / H;
+      camera.left = -camera.right;
       camera.updateProjectionMatrix();
       placeCamera();
     };
@@ -402,6 +327,20 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     const onUp = () => {
       dragging = false;
     };
+    const zoom = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      event.preventDefault();
+      camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-event.deltaY * 0.001), 0.75, 8);
+      camera.updateProjectionMatrix();
+    };
+    canvas.addEventListener('wheel', zoom, { passive: false });
+    canvas.ondblclick = () => {
+      camera.zoom = focused ? 5 : 1;
+      camera.updateProjectionMatrix();
+      camYaw = 0.42;
+      camPitch = 0.07;
+      placeCamera();
+    };
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
@@ -418,29 +357,50 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     const qYaw = new THREE.Quaternion();
     const qTarget = new THREE.Quaternion();
 
+    let rendered = true;
+    let dirty = true;
+    let previousWire = false,
+      previousSection = false,
+      previousLabels = false;
+    const invalidate = () => {
+      dirty = true;
+    };
+    canvas.addEventListener('pointermove', invalidate);
+    canvas.addEventListener('dblclick', invalidate);
+    canvas.addEventListener('wheel', invalidate);
+    const watch = new ResizeObserver(invalidate);
+    watch.observe(host);
     // Animation loop
-    let altDisp = 0;
-    let deploy = 0;
-    let spin = 0;
     let lastT = performance.now();
     let raf = 0;
     const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
+      raf = host.ownerDocument.defaultView?.requestAnimationFrame(frame) ?? 0;
       const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
       lastT = now;
-      if (document.hidden || W < 10) return;
+      if (canvas.ownerDocument.hidden || W < 10) return;
 
       const tgt = targetRef.current;
-      const state = tgt.state;
-      const alt = tgt.alt;
-      const targetAlt = Math.max(0, Math.min(1, alt / tgt.yMax)) * ASCENT;
-      altDisp += (targetAlt - altDisp) * Math.min(1, dt * 3.5);
-
-      const depTarget = state === 4 ? 1 : state === 3 ? 0.12 : 0;
-      deploy += (depTarget - deploy) * Math.min(1, dt * 4);
-
-      // ---- orientation: IMU attitude when available, slow free spin otherwise
-      if (tgt.hasAtt) {
+      if (focused !== tgt.focusBrakes) {
+        focused = tgt.focusBrakes;
+        camera.zoom = focused ? 5 : 1;
+        camera.updateProjectionMatrix();
+        dirty = true;
+      }
+      const desired = tgt.brake ?? 0;
+      if (hasModel && (dirty || !rendered || angle !== desired || known !== (tgt.brake != null))) {
+        known = tgt.brake != null;
+        angle =
+          tgt.brake == null || Math.abs(desired - angle) < 0.02
+            ? desired
+            : angle + (desired - angle) * (1 - Math.exp(-dt * 15));
+        for (const flap of flaps)
+          flap.pivot.setRotationFromAxisAngle(flap.axis, flap.sign * THREE.MathUtils.degToRad(angle));
+        canvas.dataset.flaps = String(flaps.length);
+        canvas.dataset.brakeAngle = tgt.brake == null ? 'unknown' : angle.toFixed(2);
+        dirty = true;
+      }
+      hullMat.wireframe = flapMat.wireframe = tgt.wire;
+      if (tgt.pitch != null && tgt.yaw != null && tgt.roll != null) {
         // Rocket convention: roll spins the rocket about its long axis (body Z,
         // scene Y after the model Z-up -> scene Y-up mapping); pitch is about
         // body Y (= scene -Z); yaw is the sideways lean about body X.
@@ -453,43 +413,54 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
         qYaw.setFromAxisAngle(Y_AXIS, r); // long-axis spin = roll
         qTarget.copy(qYaw).multiply(qScene);
       } else {
-        spin += dt * 0.28;
-        qTarget.setFromAxisAngle(Y_AXIS, spin);
+        qTarget.identity();
       }
-      const k = 1 - Math.exp(-dt * 8);
-      attitude.quaternion.slerp(qTarget, k);
-      attitude.position.y = altDisp;
-
-      // ---- engine
-      const burning = state === 2;
-      const flick = 0.84 + 0.22 * Math.sin(now * 0.031) + 0.08 * Math.sin(now * 0.073);
-      flame.visible = burning;
-      flameInner.visible = burning;
-      if (burning) {
-        flame.scale.set(flick, 0.72 + 0.42 * flick, flick);
-        flameInner.scale.set(flick, 0.9 + 0.25 * flick, flick);
-      }
-      glow.intensity = burning ? 18 * flick : 0;
-      attitude.position.x = burning ? Math.sin(now * 0.05) * 0.025 : 0;
-
-      // ---- airbrakes: real flaps hinge about their CAD axes; fallback hinges rotate.y
-      if (realFlaps.length) {
-        const brake = THREE.MathUtils.degToRad(deploy * 42);
-        for (const f of realFlaps) f.pivot.setRotationFromAxisAngle(f.axis, f.sign * brake);
-      } else if (fallbackActive) {
-        for (const h of fb.flaps) h.rotation.y = -(h.userData.baseAngle as number) - (1 - deploy) * (Math.PI / 2);
-      }
-      flapMat.emissiveIntensity = 0.08 + deploy * 0.45;
-
-      chute.visible = state === 4;
+      if (
+        !dirty &&
+        rendered === hasModel &&
+        previousWire === tgt.wire &&
+        previousSection === tgt.section &&
+        previousLabels === tgt.annotate &&
+        attitude.quaternion.angleTo(qTarget) < 0.0001
+      )
+        return;
+      dirty = false;
+      rendered = hasModel;
+      previousWire = tgt.wire;
+      previousSection = tgt.section;
+      previousLabels = tgt.annotate;
+      attitude.quaternion.slerp(qTarget, 1 - Math.exp(-dt * 16));
+      target.set(0, focused ? marks[1].y - 0.07 : MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
+      placeCamera();
+      plane.setFromNormalAndCoplanarPoint(normal.subVectors(target, camera.position).normalize(), target);
+      renderer.clippingPlanes = tgt.section ? clips : emptyPlanes;
       renderer.render(scene, camera);
+      if (tgt.annotate && hasModel) {
+        marks.forEach((mark, i) => {
+          projected.copy(mark).applyQuaternion(attitude.quaternion).project(camera);
+          const x = ((projected.x + 1) * W) / 2,
+            y = ((1 - projected.y) * H) / 2;
+          const dir = i === 1 ? -1 : 1;
+          const tx = W * (i === 1 ? 0.215 : 0.785),
+            ty = H * [0.16, 0.32, 0.85][i];
+          labelLines[i].setAttribute('d', 'M' + x + ' ' + y + ' L' + (tx - dir * 36) + ' ' + ty + ' H' + tx);
+          labelText[i].setAttribute('x', String(tx));
+          labelText[i].setAttribute('y', String(ty - 5));
+        });
+      }
     };
-    raf = requestAnimationFrame(frame);
+    raf = host.ownerDocument.defaultView?.requestAnimationFrame(frame) ?? 0;
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(raf);
+      host.ownerDocument.defaultView?.cancelAnimationFrame(raf);
+      watch.disconnect();
+      canvas.removeEventListener('pointermove', invalidate);
+      canvas.removeEventListener('dblclick', invalidate);
+      canvas.removeEventListener('wheel', invalidate);
       ro.disconnect();
+      canvas.removeEventListener('wheel', zoom);
+      canvas.ondblclick = null;
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
@@ -505,46 +476,21 @@ export function RocketView({ state, altitude, peak, yMax, roll, pitch, yaw }: Ro
     };
   }, []);
 
-  const ticks = [0, 1, 2, 3, 4].map((i) => ({ frac: i / 4, label: `${Math.round((yMax * i) / 4)} m` }));
-  const altPct = yMax > 0 ? Math.max(0, Math.min(1, (altitude ?? 0) / yMax)) : 0;
-
   return (
-    <div ref={hostRef} className="relative h-full w-full overflow-hidden bg-black">
-      <canvas ref={canvasRef} className="absolute inset-0 h-full w-full cursor-grab touch-none active:cursor-grabbing" />
-      <div className="pointer-events-none absolute left-3 top-3 flex flex-wrap gap-1.5 pr-28">
-        <Badge variant="outline" className="border-white/15 bg-black/60 font-mono text-[11px] font-medium text-neutral-300 backdrop-blur-sm">
-          ALT <span className="tnum text-white">{altitude == null ? '—' : `${fmtNum(altitude, 1)} m`}</span>
-        </Badge>
-        <Badge variant="outline" className="border-white/15 bg-black/60 font-mono text-[11px] font-medium text-neutral-300 backdrop-blur-sm">
-          APOGEE <span className="tnum text-white">{peak > 0 ? `${fmtNum(peak, 1)} m` : '—'}</span>
-        </Badge>
-        {hasAtt ? (
-          <Badge variant="outline" className="border-white/15 bg-black/60 font-mono text-[11px] font-medium text-neutral-300 backdrop-blur-sm">
-            IMU <span className="tnum text-white">R {fmtNum(roll, 1)}° P {fmtNum(pitch, 1)}° Y {fmtNum(yaw, 0)}°</span>
-          </Badge>
-        ) : null}
-      </div>
-      <div className="pointer-events-none absolute bottom-3 left-3 text-[10.5px] tracking-wide text-neutral-500">
-        drag to orbit · orientation follows IMU · airbrakes in descent
-      </div>
-      <div className="pointer-events-none absolute bottom-5 right-3 top-5 w-24">
-        <div className="absolute bottom-0 right-1.5 top-0 w-px bg-white/15" />
-        {ticks.map((t) => (
-          <div
-            key={t.frac}
-            className="absolute right-4 -translate-y-1/2 whitespace-nowrap pr-1 font-mono text-[10px] text-neutral-500"
-            style={{ top: `${(1 - t.frac) * 100}%` }}
-          >
-            {t.label}
-            <span className="absolute -right-3 top-1/2 h-px w-2 bg-white/25" />
-          </div>
+    <div ref={hostRef} className="craft">
+      <canvas
+        title="Drag to orbit, wheel to zoom, double-click to reset"
+        aria-label="Vehicle geometry, drag to orbit"
+        ref={canvasRef}
+      />
+      <svg className="leaders" style={{ visibility: annotate ? 'visible' : 'hidden' }}>
+        {['Nose', 'Brakes', 'Tail'].map((name, i) => (
+          <g key={name}>
+            <path />
+            <text textAnchor={i === 1 ? 'start' : 'end'}>{name}</text>
+          </g>
         ))}
-        <div
-          ref={markerRef}
-          className="absolute right-0 h-3 w-3 -translate-y-1/2 rounded-full bg-white shadow-[0_0_12px_2px_rgba(255,255,255,0.55)] transition-all duration-150 ease-linear"
-          style={{ top: `${(100 - altPct * 100).toFixed(2)}%` }}
-        />
-      </div>
+      </svg>
     </div>
   );
 }

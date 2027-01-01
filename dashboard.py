@@ -72,8 +72,8 @@ def _blank_record(now_ms: int) -> dict:
         "type": "telemetry",
         "t": now_ms,
         "flight_state": 0,
-        "battery_mv": 0,
-        "vbus_mv": 0,
+        "battery_mv": None,
+        "vbus_mv": None,
         "battery_percent": None,
         "alt_m": None,
         "peak_m": None,
@@ -106,7 +106,9 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
         return None
     try:
         uptime_ms = float(parts[1])
-        flight_state = int(round(float(parts[2])))
+        flight_state = int(float(parts[2]))
+        if flight_state != float(parts[2]):
+            return None
         alt = float(parts[3])
         peak = float(parts[4])
         accel = float(parts[5])
@@ -116,7 +118,7 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
         rssi = float(parts[9])
         snr = float(parts[10])
         flags = int(round(float(parts[11])))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if not 0 <= flight_state <= 5 or not math.isfinite(uptime_ms):
         return None
@@ -137,6 +139,29 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
         "gps_fix": (flags >> 1) & 0x03,
         "lora_ok": bool(flags & 0x10),
     }
+
+
+class GroundFeed:
+    """Carry slower sensors for at most three seconds within one connection."""
+
+    def __init__(self) -> None:
+        self.full = None
+
+    def parse(self, text: str, now_ms: int | None = None) -> dict | None:
+        if not text.strip().startswith("$F,"):
+            rec = parse_telemetry_line(text, now_ms)
+            if rec is not None:
+                self.full = rec
+            return rec
+        fast = parse_fast_line(text, now_ms)
+        if fast is None:
+            return None
+        if self.full is not None:
+            age = fast["t"] - self.full["t"]
+            uptime = self.full.get("uptime_s")
+            if not 0 <= age < 3000 or (uptime is not None and fast["uptime_s"] < uptime - 1.5):
+                self.full = None
+        return {**(self.full or _blank_record(fast["t"])), **fast}
 
 
 def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
@@ -168,11 +193,13 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     if n < 4:
         return None
     try:
-        flight_state = int(round(float(parts[0])))
+        flight_state = int(float(parts[0]))
+        if flight_state != float(parts[0]):
+            return None
         battery_mv = int(round(float(parts[1])))
         vbus_mv = int(round(float(parts[2])))
         pct = int(round(float(parts[3])))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if not 0 <= flight_state <= 5:
         return None
@@ -186,7 +213,7 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     def as_float(s: str) -> float | None:
         try:
             v = float(s)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return v if math.isfinite(v) else None
 
@@ -319,8 +346,8 @@ def record_to_log_line(rec: dict) -> str:
         [
             num("uptime_s", ".2f"),
             str(int(rec["flight_state"])),
-            str(int(rec["battery_mv"])),
-            str(int(rec["vbus_mv"])),
+            integer("battery_mv"),
+            integer("vbus_mv"),
             "" if pct is None else str(int(pct)),
             num("alt_m", ".2f"), num("peak_m", ".2f"), num("accel_g", ".3f"),
             num("baro_m", ".2f"), num("temp_c", ".2f"), num("press_hpa", ".2f"),
@@ -355,7 +382,7 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
             return None
         try:
             v = float(parts[i])
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return v if math.isfinite(v) else None
 
@@ -370,7 +397,7 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
     flight_state = ival(1)
     batt = ival(2)
     vbus = ival(3)
-    if flight_state is None or not 0 <= flight_state <= 5 or batt is None or vbus is None:
+    if flight_state is None or not 0 <= flight_state <= 5 or (batt is None and parts[2]) or (vbus is None and parts[3]):
         return None
     rec = _blank_record(now_ms)
     rec["flight_state"] = flight_state
@@ -593,7 +620,7 @@ class Hub:
             self._clients.append(q)
             q.put_nowait(self._last_status)
             if self._last_telemetry is not None:
-                q.put_nowait(self._last_telemetry)
+                q.put_nowait({**self._last_telemetry, "cached": True})
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
@@ -643,7 +670,7 @@ class Hub:
                 # Slow browser: drop its oldest event and try once more.
                 try:
                     q.get_nowait()
-                    q.put_nowait(msg)
+                    q.put_nowait({**msg, "overrun": True})
                 except (queue.Empty, queue.Full):
                     pass
 
@@ -798,7 +825,7 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
             time.sleep(0.1)
             ser.discard_input()  # skip any stale lines buffered while nobody was reading
             buf = b""
-            last_full: dict | None = None
+            feed = GroundFeed()
             while not stop.is_set():
                 chunk = ser.read(512)
                 if not chunk:
@@ -807,18 +834,8 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
                 while b"\n" in buf:
                     raw, buf = buf.split(b"\n", 1)
                     text = raw.decode("ascii", "replace").strip()
-                    if text.startswith("$F,"):
-                        # 50 Hz compact binary frame: overlay its live fields on
-                        # the last full telemetry record (sensors, battery, GPS...).
-                        fast = parse_fast_line(text)
-                        if fast is not None:
-                            base = dict(last_full) if last_full is not None else _blank_record(fast["t"])
-                            base.update(fast)
-                            hub.publish(base)
-                        continue
-                    rec = parse_telemetry_line(text)
+                    rec = feed.parse(text)
                     if rec is not None:
-                        last_full = rec
                         hub.publish(rec)
                 if len(buf) > 4096:
                     buf = b""
@@ -841,6 +858,7 @@ def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None
                 sock.settimeout(0.5)
                 hub.publish_status("gs", "connected", f"Connected to ground station {host}:{port}")
                 buf = b""
+                feed = GroundFeed()
                 while not stop.is_set():
                     try:
                         chunk = sock.recv(1024)
@@ -851,7 +869,7 @@ def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None
                     buf += chunk
                     while b"\n" in buf:
                         raw, buf = buf.split(b"\n", 1)
-                        rec = parse_telemetry_line(raw.decode("ascii", "replace"))
+                        rec = feed.parse(raw.decode("ascii", "replace"))
                         if rec is not None:
                             hub.publish(rec)
                 hub.publish_status("gs", "disconnected", "Ground station closed the connection")
@@ -927,12 +945,17 @@ def make_handler(hub: Hub, stop: threading.Event):
                     return
                 ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
                 self._serve_file(DIST_ASSETS / name, ASSET_MIME.get(ext, "application/octet-stream"))
+            elif path in {"/models/rocket.json", "/models/rocket.bin",
+                          *(f"/models/flap-{i}.bin" for i in range(4))}:
+                mime = "application/json" if path.endswith(".json") else "application/octet-stream"
+                self._serve_file(DIST_DIR / path[1:], mime)
             elif path == "/events":
                 self._sse()
             elif path == "/healthz":
                 payload = {
                     "ok": True,
                     "clients": hub.client_count(),
+                    "recording": hub._record_file is not None,
                     "status": hub._last_status,  # noqa: SLF001 (internal read)
                 }
                 self._send(200, json.dumps(payload).encode("utf-8"), "application/json")
@@ -946,7 +969,7 @@ def make_handler(hub: Hub, stop: threading.Event):
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
+            except (ValueError, OverflowError):
                 length = 0
             body = self.rfile.read(length) if length > 0 else b"{}"
             try:
