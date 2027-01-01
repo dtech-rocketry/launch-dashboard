@@ -2,7 +2,7 @@
 
 **D.ARC Mission Control** is an offline-capable React console served by the local Python bridge.
 The desktop uses a responsive instrument strip and three resizable columns. Narrow screens stack
-the profile, vehicle and system panels. Run `python dashboard.py --demo` for a synthetic flight.
+the profile, vehicle and system panels. Run `python dashboard.py` to connect to the live ground station.
 
 ```
 Flight computer ──LoRa 915 MHz / SF6 / 500 kHz / CR 4/5 / +22 dBm──▶ Ground station
@@ -41,8 +41,9 @@ python dashboard.py --replay launch.csv
 The bridge serves the dashboard at **http://localhost:8080/** and opens it automatically. Leave the
 terminal open; Ctrl+C stops it.
 
-Appending `#demo` to the URL (e.g. `http://localhost:8080/#demo`) runs the in-browser demo flight
-regardless of the bridge source.
+The browser starts on the bridge feed, even with an old `#demo` bookmark.
+Without a connection it waits for telemetry. Select **Demo flight** for a local simulation.
+Reloading returns to the bridge. The explicit `--demo` and `--replay` options change the bridge feed.
 
 ## Monochrome workspaces
 

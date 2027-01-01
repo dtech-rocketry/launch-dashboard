@@ -4,7 +4,7 @@ import { DemoFlight, normalizeTelemetry } from '../lib/telemetry';
 
 export function useDashboard() {
   const [bridge, setBridge] = useState(() => new Session());
-  const [demo, setDemo] = useState(() => (location.hash === '#demo' ? new Session() : null));
+  const [demo, setDemo] = useState<Session | null>(null);
   const [recording, setRecording] = useState<boolean | null>(null);
   const [now, tick] = useState(Date.now);
   useEffect(() => {

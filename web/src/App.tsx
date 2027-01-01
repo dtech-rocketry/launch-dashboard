@@ -158,12 +158,6 @@ export default function App() {
   return (
     <main data-layout={layout} data-dock={dock} className={day ? 'day' : ''}>
       <header>
-        <svg width="34" height="32" viewBox="0 0 34 32" aria-hidden>
-          <path fill="currentColor" d="M1 28 16 2h4L8 28zm11 0 9-16 11 16h-7l-4-7-4 7z" />
-        </svg>
-        <h1>D.ARC</h1>
-        <span className="sub">Mission control</span>
-        <b className={live ? 'ok' : 'warn'}>{mode}</b>
         <span className="grow" />
         <select
           aria-label="Workspace"
@@ -325,6 +319,7 @@ export default function App() {
         <Activity />
         <b>{state != null ? clock(time) + ' · ' + STATE_NAMES[state] : 'Awaiting telemetry'}</b>
         <span className="grow" />
+        <b aria-label="Telemetry source">{mode}</b>
         <span>{rows.length} frames</span>
         {!reviewing && session.last != null && <span>Age {((now - session.last) / 1000).toFixed(1)} s</span>}
         <span>

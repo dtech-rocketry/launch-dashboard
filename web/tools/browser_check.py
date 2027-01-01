@@ -16,7 +16,10 @@ def exercise(page, server, url, folder):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(8000)
-    page.goto(url)
+    page.goto(url + "#demo")
+    assert page.locator("header > svg, header h1, header .sub, header b").count() == 0
+    page.get_by_text("Demo flight", exact=True).wait_for()
+    page.get_by_text("Simulation", exact=True).wait_for()
     page.get_by_text("RECEIVING", exact=True).wait_for()
     page.wait_for_timeout(1200)
     for width, height in [(1920, 1080), (1366, 650), (1280, 720), (1000, 600), (390, 844)]:

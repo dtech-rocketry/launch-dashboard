@@ -5,7 +5,6 @@
   box-sizing: border-box;
 }
 body,
-h1,
 h2,
 h3,
 p {
@@ -67,21 +66,9 @@ header {
   min-height: 58px;
   border-bottom: 1px solid var(--grid);
 }
-header > svg,
 h2 > svg,
 footer > svg {
   color: var(--accent);
-}
-h1 {
-  font-size: 23px;
-  letter-spacing: -1px;
-}
-.sub {
-  font-size: 15px;
-  font-weight: 500;
-  border-left: 1px solid var(--grid);
-  padding-left: 16px;
-  margin: 0 12px 0 6px;
 }
 .grow {
   flex: 1;
@@ -100,8 +87,7 @@ pre {
 footer,
 small,
 .row span,
-em,
-.sub {
+em {
   color: var(--muted);
 }
 .utc {
@@ -109,7 +95,6 @@ em,
 }
 small,
 h3,
-header b,
 aside,
 nav {
   text-transform: uppercase;
@@ -391,7 +376,6 @@ dialog button {
     padding: 10px;
     gap: 6px;
   }
-  .sub,
   .utc {
     display: none;
   }
@@ -484,19 +468,6 @@ footer button,
 }
 header select {
   font-weight: 600;
-  border-left: 1px solid var(--grid);
-}
-header b:before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: currentColor;
-  margin-right: 9px;
-}
-header h1 {
-  letter-spacing: -0.065em;
-  font-weight: 720;
 }
 header,
 .metrics,
@@ -834,9 +805,7 @@ aside button:hover {
   header {
     column-gap: 10px;
   }
-  header h1 {
-    font-size: 21px;
-  }
+
   .metrics > div {
     border: 0;
   }
