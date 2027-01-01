@@ -194,16 +194,42 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
 
     const hullMat = new THREE.MeshStandardMaterial({
       color: 0xe9e9e9,
-      metalness: 0.35,
-      roughness: 0.42,
+      metalness: 0.14,
+      roughness: 0.34,
       side: THREE.DoubleSide,
     });
+    // Paint in model coordinates so the markings follow the airframe during orbit and roll.
+    hullMat.onBeforeCompile = (shader) => {
+      shader.vertexShader =
+        'varying vec3 hullPoint;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nhullPoint=position;',
+        );
+      shader.fragmentShader =
+        'varying vec3 hullPoint;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `
+        #include <color_fragment>
+        float h=hullPoint.z / 4.9 + 0.5;
+        float radius=length(hullPoint.xy);
+        float paint=1.;
+        if(h>.852)paint=.19;
+        if(h<.18 && radius>.167)paint=.32;
+        if(h<.048)paint=.22;
+        if(abs(h-.83)<.005||abs(h-.785)<.018||abs(h-.24)<.009||abs(h-.214)<.004)paint=.065;
+        if(h>.29&&h<.68&&abs(hullPoint.x)<.02&&hullPoint.y>0.)paint=.08;
+        diffuseColor.rgb*=paint;
+      `,
+        );
+    };
     const flapMat = new THREE.MeshStandardMaterial({
-      color: 0xc4c4c4,
+      color: 0x555555,
       metalness: 0.45,
       roughness: 0.4,
       emissive: 0xffffff,
-      emissiveIntensity: 0.08,
+      emissiveIntensity: 0.015,
       side: THREE.DoubleSide,
     });
 
@@ -228,6 +254,24 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
         const assemblyGeo = await loadRkt(`${base}models/rocket.bin`);
         assemblyGeo.translate(-c[0], -c[1], -c[2]);
         assemblyGeo.scale(scale, scale, scale);
+        // Restore radial shading on the cylindrical skin without moving vertices.
+        const xyz = assemblyGeo.getAttribute('position');
+        const normals = assemblyGeo.getAttribute('normal');
+        for (let i = 0; i < xyz.count; i++) {
+          const x = xyz.getX(i),
+            y = xyz.getY(i),
+            radius = Math.hypot(x, y);
+          const fraction = xyz.getZ(i) / MODEL_HEIGHT + 0.5;
+          if (
+            fraction > 0.185 &&
+            fraction < 0.85 &&
+            radius / scale > 31 &&
+            radius / scale < 34.5 &&
+            Math.abs(normals.getZ(i)) < 0.8
+          ) {
+            normals.setXYZ(i, x / radius, y / radius, 0);
+          }
+        }
         const assembly = new THREE.Mesh(assemblyGeo, hullMat);
 
         const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
@@ -311,7 +355,16 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     const onUp = () => {
       dragging = false;
     };
+    const zoom = (event: WheelEvent) => {
+      if (event.ctrlKey) return;
+      event.preventDefault();
+      camera.zoom = THREE.MathUtils.clamp(camera.zoom * Math.exp(-event.deltaY * 0.001), 0.75, 4);
+      camera.updateProjectionMatrix();
+    };
+    canvas.addEventListener('wheel', zoom, { passive: false });
     canvas.ondblclick = () => {
+      camera.zoom = 1;
+      camera.updateProjectionMatrix();
       camYaw = 0.42;
       camPitch = 0.07;
       placeCamera();
@@ -336,10 +389,10 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
     let lastT = performance.now();
     let raf = 0;
     const frame = (now: number) => {
-      raf = requestAnimationFrame(frame);
+      raf = host.ownerDocument.defaultView?.requestAnimationFrame(frame) ?? 0;
       const dt = Math.min(0.05, Math.max(0, (now - lastT) / 1000));
       lastT = now;
-      if (document.hidden || W < 10) return;
+      if (canvas.ownerDocument.hidden || W < 10) return;
 
       const tgt = targetRef.current;
       hullMat.wireframe = flapMat.wireframe = tgt.wire;
@@ -378,12 +431,13 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
         });
       }
     };
-    raf = requestAnimationFrame(frame);
+    raf = host.ownerDocument.defaultView?.requestAnimationFrame(frame) ?? 0;
 
     return () => {
       disposed = true;
-      cancelAnimationFrame(raf);
+      host.ownerDocument.defaultView?.cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener('wheel', zoom);
       canvas.ondblclick = null;
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
@@ -403,7 +457,7 @@ export function RocketView({ annotate, wire, section, roll, pitch, yaw }: Rocket
   return (
     <div ref={hostRef} className="craft">
       <canvas
-        title="Drag to orbit, double-click to reset"
+        title="Drag to orbit, wheel to zoom, double-click to reset"
         aria-label="Vehicle geometry, drag to orbit"
         ref={canvasRef}
       />

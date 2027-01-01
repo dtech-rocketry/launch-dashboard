@@ -217,7 +217,7 @@ nav .past {
   background: var(--grid);
   border-block: 1px solid var(--grid);
 }
-.workspace section {
+.workspace > section {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -392,7 +392,7 @@ dialog button {
     display: flex;
     flex-direction: column;
   }
-  .workspace section {
+  .workspace > section {
     height: 460px;
   }
   .plots {
@@ -836,7 +836,7 @@ aside button:hover {
   [data-dock='Left'] .workspace {
     direction: rtl;
   }
-  [data-dock='Left'] .workspace section {
+  [data-dock='Left'] .workspace > section {
     direction: ltr;
   }
   [data-dock='Left'][data-layout='Orbital'] .workspace {
@@ -851,4 +851,137 @@ aside button:hover {
   .vehicle h2 button {
     padding-inline: 5px;
   }
+}
+
+.stationHead,
+.mapbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.stationHead {
+  border-bottom: 1px solid var(--grid);
+  min-height: 40px;
+  padding: 0 8px;
+}
+.stationHead select,
+.stationHead button {
+  background: var(--bg);
+  border: 0;
+  font-size: 13px;
+  padding: 0 6px;
+}
+.stationHead select {
+  font-size: 15px;
+  font-weight: 600;
+}
+.stationHead option {
+  background: var(--bg);
+  color: var(--text);
+}
+.station > .vehicle,
+.station > .systems,
+.monitor > section:not(.metrics) {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+.station .vehicle h2 {
+  font-size: 13px;
+  min-height: 32px;
+  color: var(--muted);
+}
+.station .vehicle h2 button {
+  font-size: 12px;
+}
+.analysis,
+.recovery,
+.blank {
+  padding: 14px 18px;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.blank {
+  display: grid;
+  place-content: center;
+  color: var(--muted);
+}
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.geo b {
+  display: block;
+  font-size: clamp(15px, 1.5vw, 28px);
+  margin-top: 4px;
+}
+.map {
+  width: 100%;
+  min-height: 130px;
+  flex: 1;
+  font: 14px var(--mono);
+  overflow: hidden;
+}
+.mapbar {
+  font: 12px var(--mono);
+  flex-wrap: wrap;
+}
+.mapbar a {
+  color: inherit;
+}
+.timing {
+  height: 100px;
+  width: 100%;
+}
+.analysis p {
+  color: var(--muted);
+  font-size: 13px;
+}
+.monitor {
+  min-height: 440px;
+}
+.monitor .metrics strong {
+  font-size: 2.5vw;
+}
+.monitor .metrics > div:nth-child(-n + 2) strong {
+  font-size: 2.1vw;
+}
+.monitor .analysis {
+  max-width: 1000px;
+  width: 100%;
+  margin: auto;
+}
+.monitor .recovery {
+  padding-inline: 5vw;
+}
+@media (max-width: 990px) {
+  .workspace > .station {
+    height: 530px;
+  }
+  .station .vehicle,
+  .station .systems {
+    height: auto;
+  }
+}
+@media (max-height: 670px) {
+  .stationHead {
+    min-height: 33px;
+  }
+  .station .vehicle h2 {
+    min-height: 30px;
+  }
+}
+
+.reportPlot {
+  display: block;
+  width: 100%;
+  max-height: 150px;
+  border-bottom: 1px solid var(--grid);
+}
+.monitor .vehicle .model {
+  min-height: 180px;
 }

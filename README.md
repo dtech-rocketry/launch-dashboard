@@ -62,6 +62,28 @@ Battery shows the reported percentage. Faults use inverted text and a warning ma
 Use left/right to step one frame or Shift + left/right to step 50. Escape leaves review.
 On narrow windows, scroll from plots to vehicle to system data.
 
+## Recovery, telemetry quality and additional displays
+
+Choose a center view with the **Vehicle** selector. Use **Pop out** to open a synchronized
+window, move it to another display and use Fullscreen. Keep the main dashboard open.
+Views share the feed and review cursor. Allow dashboard pop-ups if prompted. The vehicle
+supports wheel zoom and double-click reset. Grayscale markings are illustrative.
+
+- **Landing map** plots valid fixes on a north-up local grid using a short-distance
+  approximation. The square is the first retained fix for this flight. The dot is the latest
+  valid fix at the selected frame. The range and bearing start at the square, not the operator.
+  Coordinates may be held between full packets. No map tiles are needed. **Open street map**
+  sends the displayed coordinates to OpenStreetMap when clicked.
+- **Packet loss** estimates missed frames from up to 120 onboard time intervals with a median
+  cadence and a stability check. Changing frame rates, duplicates and pauses can bias it.
+  Overruns and invalid packets are separate browser session counts. Exact radio loss requires
+  sequence numbers from upstream.
+- **Reports** creates a snapshot at the first LANDED frame per observed flight, with peaks,
+  phase times, altitude profile, continuity breaks and latest valid position. The most recent
+  30 are kept in the current session. Reports appear when the review cursor reaches landing.
+  Download a standalone HTML report before clearing or reloading. Open it locally to print
+  or save as PDF. Treat exported coordinates as private.
+
 ## Using the console
 
 - Check the source and link before interpreting measurements. A connected transport waits for a

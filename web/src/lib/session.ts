@@ -1,3 +1,5 @@
+import { fix, makeReport, type Report } from './flight';
+export { continuity, offset, fix } from './flight';
 import { normalizeTelemetry, STALE_MS, type TelemetryRecord } from './telemetry';
 export type Frame = TelemetryRecord & {
   time: number;
@@ -22,6 +24,13 @@ function peak(a?: number | null, b?: number | null) {
 }
 export class Session {
   rows: Frame[] = [];
+  reports: Report[] = [];
+  fixes: number[] = [];
+  starts: number[] = [0];
+  private trimmed = false;
+  private reported = false;
+  private rejectedAtStart = 0;
+  private overrunsAtStart = 0;
   events: number[] = [];
   dropped = 0;
   invalid = 0;
@@ -53,6 +62,13 @@ export class Session {
     const time = prev ? prev.time + Math.max(0, delta) : 0;
     const gap = !!prev && (reset || delta > 0.5 || delta < 0 || this.last == null || dtWall > 0.5);
     const fresh = reset || !prev || (rec.flight_state === 0 && prev.flight_state === 5);
+    if (fresh && prev) {
+      this.starts.push(this.rows.length);
+      this.reported = false;
+      this.trimmed = false;
+      this.rejectedAtStart = this.invalid;
+      this.overrunsAtStart = this.overruns;
+    }
     const base = fresh ? undefined : prev;
     let velocity = null;
     if (base && !gap && delta > 0.008 && rec.alt_m != null && base.alt_m != null) {
@@ -71,10 +87,28 @@ export class Session {
       speed: peak(base?.speed, velocity == null ? null : Math.abs(velocity)),
       load: peak(base?.load, rec.accel_g == null ? null : Math.abs(rec.accel_g)),
     });
+    if (fix(this.rows.at(-1))) this.fixes.push(this.rows.length - 1);
+    if (rec.flight_state === 5 && !this.reported) {
+      this.reported = true;
+      this.reports.push(
+        makeReport(
+          this.rows,
+          this.starts.at(-1) ?? 0,
+          this.source,
+          this.invalid - this.rejectedAtStart,
+          this.overruns - this.overrunsAtStart,
+          this.trimmed,
+        ),
+      );
+      if (this.reports.length > 30) this.reports.shift();
+    }
     this.last = now;
     if (this.rows.length > 200000) {
       this.rows.splice(0, 10000);
       this.dropped += 10000;
+      this.fixes = this.fixes.filter((i) => i >= 10000).map((i) => i - 10000);
+      if ((this.starts.at(-1) ?? 0) < 10000) this.trimmed = true;
+      this.starts = [0, ...this.starts.filter((i) => i > 10000).map((i) => i - 10000)];
       this.events = this.events.filter((i) => i >= 10000).map((i) => i - 10000);
     }
   }

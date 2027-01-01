@@ -59,6 +59,40 @@ def exercise(page, server, url, folder):
     page.get_by_text("Return to feed").click()
     page.get_by_text("Demo flight", exact=True).click()
     page.get_by_text("Exit demo").click()
+    data = b"uptime_s,flight_state,alt_m,gps_fix,lat,lon\n" + b"".join(
+        f"{i/10},{1 if i<2 else 2 if i<8 else 4 if i<20 else 5},{20-i},1,37.{i:06},-122\n".encode()
+        for i in range(21) if i != 13
+    )
+    with page.expect_file_chooser() as chooser:
+        page.get_by_text("Open CSV").click()
+    chooser.value.set_files(dict(name="landing.csv",mimeType="text/csv",buffer=data))
+    page.get_by_text("Return to feed").wait_for()
+    page.get_by_label("Review frame").press("End")
+    page.get_by_text("Report ready").click()
+    with page.expect_download() as report:
+        page.get_by_text("Download report").click()
+    assert "37.000020" in report.value.path().read_text(encoding="utf8")
+    center = page.get_by_label("Center view")
+    center.select_option("Landing map")
+    page.get_by_text("37.000020, -122.000000").first.wait_for()
+    with page.expect_popup() as popup:
+        page.get_by_title("Open this view on another monitor").click()
+    monitor = popup.value
+    monitor.set_default_timeout(5000)
+    monitor.locator(".map").wait_for()
+    center.select_option("Packet loss")
+    page.get_by_text("1 estimated missing",exact=False).wait_for()
+    page.get_by_label("Review frame").press("Home")
+    monitor.get_by_text("37.000000, -122.000000").wait_for()
+    monitor.close()
+    page.wait_for_timeout(650)
+    center.select_option("Vehicle")
+    with page.expect_popup() as craft:
+        page.get_by_title("Open this view on another monitor").click()
+    craft.value.wait_for_function("document.querySelector('.leaders path') && document.querySelector('.craft canvas').width > 320",timeout=6000)
+    craft.value.close()
+    page.wait_for_timeout(650)
+    page.get_by_text("Return to feed").click()
     server.terminate()
     page.get_by_text("DISCONNECTED", exact=False).first.wait_for()
     assert "DISCONNECTED" in page.locator("aside").inner_text()

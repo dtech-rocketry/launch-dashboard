@@ -18,7 +18,8 @@ import { STATE_NAMES } from './lib/telemetry';
 import { csv, link, lookup, parseCsv, type Session } from './lib/session';
 import { Profile } from './components/AltitudeChart';
 import { clock } from './lib/clock';
-import { Metrics, Vehicle, Systems } from './components/Instruments';
+import { Station } from './components/Station';
+import { Metrics, Systems } from './components/Instruments';
 
 export default function App() {
   const { bridge, now, demo, recording, toggleDemo, clear } = useDashboard();
@@ -241,7 +242,13 @@ export default function App() {
         className="workspace"
         style={{ '--chart': split + 'fr', '--craft': 100 - split + 'fr' } as React.CSSProperties}
       >
-        <Vehicle r={r} />
+        <Station
+          session={session}
+          index={index}
+          day={day}
+          status={reviewing ? 'Review' : status}
+          seek={seek}
+        />
         <section className="plots">
           <h2>
             <Activity />

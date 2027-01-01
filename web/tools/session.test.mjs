@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'rolldown';
 import test from 'node:test';
 const bundle = await build({ input: 'src/lib/session.ts', write: false });
-const { Session, link, csv, parseCsv, lookup } = await import(
+const { Session, link, csv, parseCsv, lookup, continuity, fix, offset } = await import(
   'data:text/javascript;base64,' + Buffer.from(bundle.output[0].code).toString('base64')
 );
 test('freshness requires connected transport and a recent packet', () => {
@@ -40,4 +40,30 @@ test('Python recording v1 imports and exports the same columns', () => {
   assert.equal(session.rows.length, 2);
   assert.equal(session.rows[1].flight_state, 2);
   assert.equal(csv(session.rows).split('\n')[0], data.split(/\r?\n/)[0]);
+});
+
+test('loss estimates require stable timestamps and distinguish missing samples', () => {
+  const s = new Session();
+  for (let i = 0; i < 25; i++) if (i !== 9) s.append({ flight_state: 2, uptime_s: i / 50 }, i * 20);
+  assert.equal(continuity(s.rows, 5).percent, null);
+  assert.equal(continuity(s.rows, 23).missing, 1);
+  assert.equal(continuity(s.rows, 23).percent, 100 / 24);
+});
+test('invalid coordinates and missing fixes cannot become landing positions', () => {
+  assert.equal(fix({ gps_fix: 0, lat: 1, lon: 2 }), null);
+  assert.equal(fix({ gps_fix: 1, lat: 91, lon: 2 }), null);
+  const point = offset({ lat: 0, lon: 179.999 }, { lat: 0, lon: -179.999 });
+  assert.ok(point.distance > 220 && point.distance < 225);
+  assert.equal(point.bearing, 90);
+});
+test('one report per landing, preserving last known position without inventing touchdown fix', () => {
+  const s = parseCsv(
+    'uptime_s,flight_state,alt_m,gps_fix,lat,lon\n0,1,0,1,0,0\n1,2,2,1,1,1\n2,4,45,1,3,2\n3,5,0,0,,\n4,5,0,0,,\n5,0,0,0,,\n6,2,1,0,,\n7,5,0,0,,',
+  );
+  assert.equal(s.reports.length, 2);
+  assert.equal(s.reports[0].fix.landed, false);
+  assert.equal(s.reports[0].fix.lat, 3);
+  assert.equal(s.reports[0].high, 45);
+  assert.equal(s.reports[1].fix, null);
+  assert.equal(s.reports[1].high, 1);
 });
