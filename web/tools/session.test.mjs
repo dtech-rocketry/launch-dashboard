@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { build } from 'rolldown';
 import test from 'node:test';
 const bundle = await build({ input: 'src/lib/session.ts', write: false });

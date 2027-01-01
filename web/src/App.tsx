@@ -17,7 +17,8 @@ import { useDashboard } from './hooks/use-dashboard';
 import { STATE_NAMES } from './lib/telemetry';
 import { csv, link, lookup, parseCsv, type Session } from './lib/session';
 import { Profile } from './components/AltitudeChart';
-import { Metrics, Vehicle, Systems, clock } from './components/Instruments';
+import { clock } from './lib/clock';
+import { Metrics, Vehicle, Systems } from './components/Instruments';
 
 export default function App() {
   const { bridge, now, demo, recording, toggleDemo, clear } = useDashboard();
@@ -26,7 +27,10 @@ export default function App() {
   const [cursor, setCursor] = useState<number | null>(null);
   const [speed, setSpeed] = useState(1);
   const [playing, setPlaying] = useState(false);
-  const [windowSec, zoom] = useState(30);
+  const [windowSec, zoom] = useState(10);
+  const [layout, setLayout] = useState(() => localStorage.getItem('darc.layout') || 'Orbital');
+  const [dock, setDock] = useState(() => localStorage.getItem('darc.dock') || 'Right');
+  const [split, setSplit] = useState(() => Number(localStorage.getItem('darc.split')) || 66);
   const [day, theme] = useState(false);
   const [command, setCommand] = useState('Calibrate');
   const dialog = useRef<HTMLDialogElement>(null);
@@ -41,7 +45,7 @@ export default function App() {
     state = r?.flight_state;
   const time = r?.time ?? 0,
     duration = latest?.time ?? 0;
-  const span = windowSec || Math.max(1, duration);
+  const span = windowSec || Math.max(1, duration - (rows[0]?.time ?? 0), reference?.rows.at(-1)?.time ?? 0);
   const start = Math.max(
     rows[0]?.time ?? 0,
     Math.min(duration - span, cursor == null ? duration : time - span / 2),
@@ -128,10 +132,31 @@ export default function App() {
     }, 40);
     return () => clearInterval(id);
   }, [playing, speed, session]);
+  useEffect(() => {
+    const keyboard = (e: KeyboardEvent) => {
+      if (
+        dialog.current?.open ||
+        e.metaKey ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return;
+      if (e.key === 'Escape') follow();
+      if (rows.length && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        e.preventDefault();
+        const direction = e.key === 'ArrowRight' ? 1 : -1;
+        seek(Math.min(rows.length - 1, Math.max(0, index + direction * (e.shiftKey ? 50 : 1))));
+      }
+    };
+    window.addEventListener('keydown', keyboard);
+    return () => window.removeEventListener('keydown', keyboard);
+  }, [index, rows, seek]);
   const mode =
     source === 'demo' ? 'Simulation' : source === 'replay' ? 'Replay' : live ? 'Live' : 'Ground station';
   return (
-    <main className={day ? 'day' : ''}>
+    <main data-layout={layout} data-dock={dock} className={day ? 'day' : ''}>
       <header>
         <svg width="34" height="32" viewBox="0 0 34 32" aria-hidden>
           <path fill="currentColor" d="M1 28 16 2h4L8 28zm11 0 9-16 11 16h-7l-4-7-4 7z" />
@@ -140,6 +165,18 @@ export default function App() {
         <span className="sub">Mission control</span>
         <b className={live ? 'ok' : 'warn'}>{mode}</b>
         <span className="grow" />
+        <select
+          aria-label="Workspace"
+          value={layout}
+          onChange={(e) => {
+            setLayout(e.target.value);
+            localStorage.setItem('darc.layout', e.target.value);
+          }}
+        >
+          {['Orbital', 'Instrument', 'Terminal'].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
         <span className="utc">{new Date(now).toISOString().slice(11, 19)} UTC</span>
         {!file && (
           <button
@@ -206,7 +243,10 @@ export default function App() {
         </aside>
       )}
       <Metrics r={r} />
-      <div className="workspace">
+      <div
+        className="workspace"
+        style={{ '--chart': split + 'fr', '--craft': 100 - split + 'fr' } as React.CSSProperties}
+      >
         <Vehicle r={r} />
         <section className="plots">
           <h2>
@@ -221,7 +261,7 @@ export default function App() {
           </h2>
           {reference && (
             <button className="warn" onClick={() => setReference(null)}>
-              Orange · {reference.detail} · aligned by start ×
+              Dashed · {reference.detail} · aligned by start ×
             </button>
           )}
           <div className="canvas">
@@ -311,6 +351,35 @@ export default function App() {
           </button>
         </h2>
         <p>{session.detail}</p>
+        <label className="setting">
+          Systems dock
+          <select
+            value={dock}
+            onChange={(e) => {
+              setDock(e.target.value);
+              localStorage.setItem('darc.dock', e.target.value);
+            }}
+          >
+            <option>Left</option>
+            <option>Right</option>
+          </select>
+        </label>
+        {layout === 'Terminal' && (
+          <label className="setting">
+            Plot width
+            <input
+              type="range"
+              min="35"
+              max="78"
+              value={split}
+              onChange={(e) => {
+                setSplit(+e.target.value);
+                localStorage.setItem('darc.split', e.target.value);
+              }}
+            />
+          </label>
+        )}
+        <p>Arrow keys step through frames. Hold Shift for 50 frames. Escape returns to the feed.</p>
         <p>
           Browser history retains up to 200,000 frames. Use bridge --record for the full flight. Window export
           uses the visible time range.

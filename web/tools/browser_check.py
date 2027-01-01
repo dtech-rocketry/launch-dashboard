@@ -1,4 +1,4 @@
-﻿"""Optional browser smoke test. Run with Playwright and Microsoft Edge installed."""
+"""Optional browser smoke test. Run with Playwright and Microsoft Edge installed."""
 from pathlib import Path
 import socket
 import subprocess
@@ -26,6 +26,19 @@ def exercise(page, server, url, folder):
         if width >= 1000:
             assert page.evaluate("document.documentElement.scrollHeight") == height
     page.set_viewport_size(dict(width=1280, height=720))
+    for layout in ["Instrument", "Terminal", "Orbital"]:
+        page.get_by_label("Workspace").select_option(layout)
+        page.get_by_title("Session tools").click()
+        page.get_by_label("Systems dock").select_option("Left")
+        page.get_by_title("Close").click()
+        assert page.locator(".systems").bounding_box()["x"] < 5
+        assert page.evaluate("document.documentElement.scrollWidth") == 1280
+    page.get_by_role("button", name="Labels").click()
+    page.get_by_role("button", name="Section").click()
+    page.wait_for_function("document.querySelector('.leaders path').hasAttribute('d')")
+    page.keyboard.press("ArrowLeft")
+    page.get_by_text("Return to feed").wait_for()
+    page.keyboard.press("Escape")
     page.get_by_title("Toggle daylight").click()
     page.get_by_title("Toggle wireframe").click()
     page.get_by_title("Play or pause").click()
@@ -39,7 +52,7 @@ def exercise(page, server, url, folder):
     page.get_by_title("Session tools").click()
     page.get_by_text("Compare CSV").click()
     page.locator("input[type=file]").set_input_files(path)
-    page.get_by_text("Orange", exact=False).wait_for()
+    page.get_by_text("Dashed", exact=False).wait_for()
     page.get_by_text("Return to feed").click()
     page.get_by_text("Demo flight", exact=True).click()
     page.get_by_text("Exit demo").click()

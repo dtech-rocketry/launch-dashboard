@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 interface RocketViewProps {
+  annotate: boolean;
   wire: boolean;
+  section: boolean;
   /**
    * IMU attitude estimate in degrees, relative to the calibrated pad pose,
    * using the rocket convention: roll = spin about the rocket's long axis
@@ -119,13 +121,13 @@ function buildFallbackRocket(): {
   return { group, flaps, flapMat };
 }
 
-export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
+export function RocketView({ annotate, wire, section, roll, pitch, yaw }: RocketViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const targetRef = useRef({ wire, roll, pitch, yaw });
+  const targetRef = useRef({ annotate, wire, section, roll, pitch, yaw });
   useEffect(() => {
-    targetRef.current = { wire, roll, pitch, yaw };
-  }, [wire, roll, pitch, yaw]);
+    targetRef.current = { annotate, wire, section, roll, pitch, yaw };
+  }, [annotate, wire, section, roll, pitch, yaw]);
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
@@ -143,15 +145,25 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
       host.dataset.error = 'WebGL unavailable';
       return;
     }
+    renderer.localClippingEnabled = true;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     let disposed = false;
+    const labelLines = host.querySelectorAll<SVGPathElement>('path');
+    const labelText = host.querySelectorAll<SVGTextElement>('text');
+    const projected = new THREE.Vector3();
+    const marks = [new THREE.Vector3(0, MODEL_HEIGHT, 0), new THREE.Vector3(), new THREE.Vector3()];
+    let hasModel = false;
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-3, 3, 3, -3, 0.1, 150);
     const target = new THREE.Vector3(0, 5.9, 0);
     let camYaw = 0.42;
     let camPitch = 0.07;
+    const plane = new THREE.Plane();
+    const normal = new THREE.Vector3();
+    const clips = [plane];
+    const emptyPlanes: THREE.Plane[] = [];
     const placeCamera = () => {
       const r = 20.5;
       const y = Math.sin(camPitch) * r;
@@ -161,11 +173,11 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
     };
 
     // Monochrome studio lights
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x050505, 0.8));
-    const key = new THREE.DirectionalLight(0xffffff, 1.7);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x050505, 1.1));
+    const key = new THREE.DirectionalLight(0xffffff, 2.5);
     key.position.set(7, 14, 10);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0xffffff, 0.6);
+    const rim = new THREE.DirectionalLight(0xffffff, 1.6);
     rim.position.set(-9, 5, -7);
     scene.add(rim);
 
@@ -246,6 +258,8 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
         visual.remove(fb.group);
         visual.position.y = MODEL_HEIGHT / 2; // model is centred on z=0 -> centre at y = L/2
         visual.add(assembly);
+        marks[1].set(0, MODEL_HEIGHT / 2 + (flaps[0]?.pivot.position.z ?? 0), 0);
+        hasModel = true;
         for (const f of flaps) visual.add(f.pivot);
       } catch {
         if (!disposed) host.dataset.error = 'Fallback geometry';
@@ -297,6 +311,11 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
     const onUp = () => {
       dragging = false;
     };
+    canvas.ondblclick = () => {
+      camYaw = 0.42;
+      camPitch = 0.07;
+      placeCamera();
+    };
     canvas.addEventListener('pointerdown', onDown);
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerup', onUp);
@@ -342,7 +361,22 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
       attitude.quaternion.slerp(qTarget, 1 - Math.exp(-dt * 16));
       target.set(0, MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
       placeCamera();
+      plane.setFromNormalAndCoplanarPoint(normal.subVectors(target, camera.position).normalize(), target);
+      renderer.clippingPlanes = tgt.section ? clips : emptyPlanes;
       renderer.render(scene, camera);
+      if (tgt.annotate && hasModel) {
+        marks.forEach((mark, i) => {
+          projected.copy(mark).applyQuaternion(attitude.quaternion).project(camera);
+          const x = ((projected.x + 1) * W) / 2,
+            y = ((1 - projected.y) * H) / 2;
+          const dir = i === 1 ? -1 : 1;
+          const tx = W * (i === 1 ? 0.215 : 0.785),
+            ty = H * [0.16, 0.32, 0.85][i];
+          labelLines[i].setAttribute('d', 'M' + x + ' ' + y + ' L' + (tx - dir * 36) + ' ' + ty + ' H' + tx);
+          labelText[i].setAttribute('x', String(tx));
+          labelText[i].setAttribute('y', String(ty - 5));
+        });
+      }
     };
     raf = requestAnimationFrame(frame);
 
@@ -350,6 +384,7 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
       disposed = true;
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.ondblclick = null;
       canvas.removeEventListener('pointerdown', onDown);
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
@@ -367,7 +402,19 @@ export function RocketView({ wire, roll, pitch, yaw }: RocketViewProps) {
 
   return (
     <div ref={hostRef} className="craft">
-      <canvas aria-label="Vehicle geometry, drag to orbit" ref={canvasRef} />
+      <canvas
+        title="Drag to orbit, double-click to reset"
+        aria-label="Vehicle geometry, drag to orbit"
+        ref={canvasRef}
+      />
+      <svg className="leaders" style={{ visibility: annotate ? 'visible' : 'hidden' }}>
+        {['Nose', 'Brakes', 'Tail'].map((name, i) => (
+          <g key={name}>
+            <path />
+            <text textAnchor={i === 1 ? 'start' : 'end'}>{name}</text>
+          </g>
+        ))}
+      </svg>
     </div>
   );
 }

@@ -1,21 +1,12 @@
-﻿import { useState } from 'react';
-import { Box } from 'lucide-react';
+import { clock } from '../lib/clock';
+import { useState } from 'react';
+import { Charge, Tape, RollScale, Diagnostics, Brakes } from './Scales';
 import { STATE_NAMES } from '../lib/telemetry';
 import type { Session, Frame } from '../lib/session';
 import { RocketView } from './RocketView';
 
 const fmt = (x?: number | null, d = 1) => (x == null ? '—' : x.toFixed(d));
 const flag = (v?: boolean | null) => (v == null ? '—' : v ? 'OK' : 'FAULT');
-export function clock(t: number) {
-  const n = Math.round(t * 100);
-  return (
-    String(Math.floor(n / 6000)).padStart(2, '0') +
-    ':' +
-    String(Math.floor(n / 100) % 60).padStart(2, '0') +
-    '.' +
-    String(n % 100).padStart(2, '0')
-  );
-}
 function Metric({ name, value, unit }: { name: string; value: string; unit?: string }) {
   return (
     <div>
@@ -53,18 +44,31 @@ export function Metrics({ r }: { r?: Frame }) {
   );
 }
 export function Vehicle({ r }: { r?: Frame }) {
+  const [annotate, labels] = useState(false);
+  const [section, setSection] = useState(false);
   const [wire, setWire] = useState(false);
   const attitude = r && r.yaw_deg != null && r.pitch_deg != null && r.roll_deg != null && r.imu_ok !== false;
   return (
     <section className="vehicle">
       <h2>
-        Vehicle{' '}
+        Attitude <span className="grow" />
+        <button aria-pressed={annotate} onClick={() => labels(!annotate)}>
+          Labels
+        </button>
+        <button aria-pressed={section} onClick={() => setSection(!section)}>
+          Section
+        </button>
         <button title="Toggle wireframe" aria-pressed={wire} onClick={() => setWire(!wire)}>
-          <Box /> {wire ? 'Solid' : 'Wire'}
+          Wire
         </button>
       </h2>
       <div className="model">
+        <RollScale roll={attitude ? r.yaw_deg : null} />
+        <Tape label="ALT / m" value={r?.alt_m} step={r?.alt_m != null && Math.abs(r.alt_m) > 300 ? 10 : 2} />
+        <Tape label="V / m/s" value={r?.velocity} step={1} right />
         <RocketView
+          annotate={annotate}
+          section={section}
           wire={wire}
           roll={attitude ? r.yaw_deg : null}
           pitch={attitude ? r.pitch_deg : null}
@@ -127,6 +131,7 @@ export function Systems({
             <Row label="Link" value={status.toUpperCase()} />
             <Row label="Sample rate" value={fmt(rate) + ' Hz'} />
             <Row label="Signal / SNR" value={fmt(r?.rssi_dbm, 0) + ' dBm / ' + fmt(r?.snr_db) + ' dB'} />
+            <Diagnostics rows={rows} index={index} />
             <Row
               label="Battery"
               value={
@@ -136,6 +141,7 @@ export function Systems({
                 '%'
               }
             />
+            <Charge pct={r?.battery_percent} />
             <Row label="IMU" value={flag(r?.imu_ok)} />
             <Row label="Barometer" value={flag(r?.bme_ok)} />
             <Row label="Power / LoRa" value={flag(r?.pmu_ok) + ' / ' + flag(r?.lora_ok)} />
@@ -145,8 +151,16 @@ export function Systems({
                 r?.gps_fix == null ? '—' : r.gps_fix ? 'Fix · ' + fmt(r.gps_sats, 0) + ' sats' : 'No fix'
               }
             />
-            <Row label="Encoder" value={fmt(r?.enc_count, 0) + ' ct'} />
-            <Row label="Motor" value={r?.motor_on == null ? '—' : r.motor_on ? 'On' : 'Off'} />
+            <div className="brakeGroup">
+              <Brakes />
+              <div>
+                <small>Airbrakes / schematic</small>
+                <div>
+                  {fmt(r?.enc_count, 0)} ct &nbsp; Motor{' '}
+                  {r?.motor_on == null ? '?' : r.motor_on ? 'on' : 'off'}
+                </div>
+              </div>
+            </div>
             <h3>
               {state == null ? 'Summary' : state >= 4 ? 'Recovery' : state < 2 ? 'Preflight' : 'Flight peaks'}
             </h3>

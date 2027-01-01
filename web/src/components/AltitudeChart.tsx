@@ -1,6 +1,6 @@
 ﻿import { useEffect, useRef } from 'react';
 import { lookup, type Session, type Frame } from '../lib/session';
-import { STATE_NAMES } from '../lib/telemetry';
+import { STATE_NAMES, niceStep } from '../lib/telemetry';
 
 const plots = [
   ['alt_m', 'Altitude · m'],
@@ -44,9 +44,9 @@ export function Profile({
       ctx.scale(dpr, dpr);
       const width = w - left - right;
       const x = (t: number) => left + (width * (t - start)) / span;
-      const label = day ? '#394957' : '#a5b4c1',
-        grid = day ? '#ced8de' : '#24313b',
-        cyan = day ? '#00607c' : '#50d9ed';
+      const label = day ? '#444444' : '#bbbbbb',
+        grid = day ? '#dedede' : '#222222',
+        ink = day ? '#000000' : '#ffffff';
       ctx.font = '12px "Geist Mono Variable", monospace';
       function line(x1: number, y1: number, x2: number, y2: number, color: string) {
         ctx.strokeStyle = color;
@@ -55,13 +55,13 @@ export function Profile({
         ctx.lineTo(x2, y2);
         ctx.stroke();
       }
-      const ticks = w < 480 ? 4 : 6;
-      for (let i = 0; i <= ticks; i++) {
-        const t = start + (span * i) / ticks;
+      const dt = niceStep(span, Math.min(10, Math.max(3, Math.floor(width / 64))));
+      for (let i = Math.ceil(start / dt); i <= Math.floor(end / dt); i++) {
+        const t = i * dt;
         line(x(t), 25, x(t), h - 24, grid);
-        ctx.textAlign = i === ticks ? 'right' : 'center';
+        ctx.textAlign = x(t) > w - 35 ? 'right' : 'center';
         ctx.fillStyle = label;
-        ctx.fillText(t.toFixed(span < 10 ? 1 : 0) + 's', x(t), h - 6);
+        ctx.fillText(Number(t.toFixed(2)) + 's', x(t), h - 6);
       }
       const height = h - 22;
       plots.forEach(([field, title], panel) => {
@@ -95,24 +95,32 @@ export function Profile({
           }
           traces.push({ points, color });
         }
-        if (reference) trace(reference, day ? '#93480b' : '#ffa963');
-        trace(session, panel === 1 ? (day ? '#473194' : '#b3a3ff') : cyan);
+        if (reference) trace(reference, day ? '#666666' : '#aaaaaa');
+        trace(session, ink);
         const range = high - low;
-        high += range * 0.08;
+        const step = niceStep(range, Math.max(2, Math.floor((bottom - top) / 30)));
+        high = Math.ceil(high / step) * step;
+        low = Math.floor(low / step) * step;
         const y = (v: number) => bottom - ((v - low) / (high - low)) * (bottom - top);
         ctx.fillStyle = label;
         ctx.textAlign = 'left';
-        ctx.fillText(title, 8, top - 10);
-        const divisions = panel === 0 ? 4 : 2;
-        for (let i = 0; i <= divisions; i++) {
-          const v = low + ((high - low) * i) / divisions;
+        ctx.fillText(title, 14, top - 10);
+        const divisions = Math.round((high - low) / step);
+        const stride = Math.max(1, Math.ceil((16 * divisions) / (bottom - top)));
+        for (let i = 0; i <= divisions; i += stride) {
+          const v = low + step * i;
           line(left, y(v), w - right, y(v), grid);
           ctx.textAlign = 'right';
-          ctx.fillText(v.toFixed(range < 10 ? 1 : 0), left - 8, y(v) + 4);
+          ctx.fillText(String(Number(v.toFixed(2))), left - 8, y(v) + 4);
+        }
+        if (low < 0 && high > 0) {
+          ctx.setLineDash([2, 3]);
+          line(left, y(0), w - right, y(0), label);
+          ctx.setLineDash([]);
         }
         ctx.save();
         ctx.beginPath();
-        ctx.rect(left, top, width, bottom - top + 1);
+        ctx.rect(left, top - 1, width, bottom - top + 2);
         ctx.clip();
         for (const { points, color } of traces) {
           ctx.beginPath();
@@ -127,7 +135,8 @@ export function Profile({
             pen = true;
           }
           ctx.strokeStyle = color;
-          ctx.lineWidth = 1.8;
+          ctx.setLineDash(color === ink ? [] : [5, 4]);
+          ctx.lineWidth = color === ink ? 1.65 : 1.25;
           ctx.stroke();
         }
         ctx.restore();
@@ -136,7 +145,7 @@ export function Profile({
           const v = r[field];
           line(x(r.time), top, x(r.time), bottom, label);
           if (v != null) {
-            ctx.fillStyle = cyan;
+            ctx.fillStyle = ink;
             ctx.beginPath();
             ctx.arc(x(r.time), y(v), 3.5, 0, Math.PI * 2);
             ctx.fill();

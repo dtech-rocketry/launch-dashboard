@@ -44,6 +44,23 @@ terminal open; Ctrl+C stops it.
 Appending `#demo` to the URL (e.g. `http://localhost:8080/#demo`) runs the in-browser demo flight
 regardless of the bridge source.
 
+## Monochrome workspaces
+
+The header selector saves your workspace locally. **Orbital** centers the CAD view between the
+flight plots and system readings. **Instrument** emphasizes numeric readouts and places the
+vehicle on the left. **Terminal** widens the plots and uses a compact type scale. Session tools
+can dock Systems on either side and adjust plot width in Terminal on desktop.
+
+The ring marker indicates roll relative to the calibrated pad orientation. The side scales follow
+altitude and derived vertical speed. Drag to orbit and double-click to reset the camera.
+Labels track projected points on the model. Section clips the visible mesh at the camera-facing
+midplane and only reveals geometry included in the CAD file. Wire shows the mesh triangles.
+The signal strip shows up to 90 RSSI samples with crosses at detected gaps. The bar under
+Battery shows the reported percentage. Faults use inverted text and a warning mark.
+
+Use left/right to step one frame or Shift + left/right to step 50. Escape leaves review.
+On narrow windows, scroll from plots to vehicle to system data.
+
 ## Using the console
 
 - Check the source and link before interpreting measurements. A connected transport waits for a
@@ -57,8 +74,8 @@ regardless of the bridge source.
 - Choose a time window, drag the plot or scrub the slider with arrow keys. Event buttons jump to
   phase transitions and gaps. During review, live collection continues in the background.
   **Return to feed** exits review. **Frame** shows normalized telemetry and derived fields.
-- **Open CSV** loads a bridge recording locally. **Session tools ? Compare CSV** overlays an
-  orange reference aligned to each recording's first sample. Click its label to remove it.
+- **Open CSV** loads a bridge recording locally. **Session tools ? Compare CSV** overlays a
+  dashed reference aligned to each recording's first sample. Click its label to remove it.
   Use recordings from one flight per file. The browser importer requires numeric uptime and state.
 - **CSV** downloads retained rows. **Export window** restricts export to the visible time range.
   The browser drops 10,000 oldest frames when the buffer exceeds 200,000, with a visible warning.
