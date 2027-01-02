@@ -1131,6 +1131,13 @@ def make_handler(hub: Hub, stop: threading.Event):
         protocol_version = "HTTP/1.1"
         server_version = "LaunchDashboard/1.1"
 
+        def handle(self) -> None:
+            try:
+                super().handle()
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                # A browser tab can close while this handler waits for another request.
+                self.close_connection = True
+
         def log_message(self, fmt: str, *args) -> None:  # keep console quiet
             return
 
