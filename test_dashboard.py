@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import Mock, patch
 import urllib.request
 from pathlib import Path
 
@@ -435,6 +436,10 @@ class HttpTests(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz", timeout=2) as resp:
                 health = json.loads(resp.read())
             self.assertTrue(health["ok"])
+            self.assertFalse(health["recording"])
+            for name in ["rocket.json", "rocket.bin", *(f"flap-{i}.bin" for i in range(4))]:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/models/{name}", timeout=3) as model:
+                    self.assertGreater(len(model.read()), 50)
 
             # Read a few SSE messages.
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=4) as resp:
@@ -459,6 +464,77 @@ class HttpTests(unittest.TestCase):
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
+                proc.wait()
+            if proc.stdout:
+                proc.stdout.close()
+
+
+class CalibrationTests(unittest.TestCase):
+    usb = b"$FC,IDLE,LIVE,0,0,0,4,5,4,95,23000,1,1,1,0,0,0,-50,9,0,0,0,0,0\r\n"
+    reply = (b"[CAL] start: keep still\n[CAL] IMU: |g|=1.001 g, gyro bias (0 0 0)\n"
+             b"[CAL] BARO: pad pressure 1012.30 hPa\n[CAL] done: applied\n")
+
+    def test_reply_requires_both_sensors(self):
+        ser = Mock()
+        ser.read.side_effect = [self.reply[:24], self.reply[24:]]
+        self.assertTrue(dashboard.calibration_reply(ser)[0])
+        for missing in (b"gyro bias", b"pad pressure"):
+            ser = Mock()
+            ser.read.return_value = self.reply.replace(missing, b"no data")
+            self.assertFalse(dashboard.calibration_reply(ser)[0])
+        self.assertFalse(dashboard.calibration_reply(ser, timeout=0)[0])
+
+    @patch.object(dashboard, "WinSerialPort")
+    def test_usb_guard(self, port):
+        for bad in (self.usb.replace(b"LIVE", b"SIM"), self.usb.replace(b"IDLE", b"ARMED")):
+            port.return_value.read.return_value = bad
+            self.assertFalse(dashboard.run_fc_action("test", "calibrate")[0])
+            port.return_value.write.assert_not_called()
+        port.return_value.read.side_effect = [self.usb, self.reply]
+        self.assertTrue(dashboard.run_fc_action("test", "calibrate")[0])
+        port.return_value.write.assert_called_once_with(b"calibrate\n")
+
+    def test_no_command_on_unavailable_or_stale_feed(self):
+        hub = dashboard.Hub()
+        hub.fc_port = "test"
+        for source in ("demo", "replay", "gs"):
+            hub.publish_status(source, "connected", "")
+            hub.publish(dict(type="telemetry", imu_ok=True, bme_ok=True, flight_state=0))
+            self.assertEqual(bool(dashboard.calibration_guard(hub)), source != "gs")
+        hub.last_received -= 5
+        self.assertTrue(dashboard.calibration_guard(hub))
+
+    def test_compact_angle_branch(self):
+        feed = dashboard.GroundFeed()
+        line = "$F,200,0,0,0,0,106,4,-106,-55,7,17"
+        self.assertIsNone(feed.parse(line, 1)["yaw_deg"])
+        feed.full = dict(t=10, roll_deg=-149, pitch_deg=3, yaw_deg=148)
+        r = feed.parse(line, 50)
+        self.assertEqual((r["roll_deg"], r["pitch_deg"], r["yaw_deg"]), (-150, 4, 150))
+        self.assertIsNone(feed.parse(line, 1300)["yaw_deg"])
+
+
+class FeedTests(unittest.TestCase):
+    def test_recording_v1(self):
+        import dashboard as d
+        header, *rows = (HERE / "contracts" / "recording-v1.csv").read_text().splitlines()
+        self.assertEqual(header, d.CSV_HEADER.strip())
+        for row in rows:
+            self.assertEqual(d.record_to_log_line(d.parse_log_line(row)).strip(), row)
+
+
+    def test_expiry_and_log_round_trip(self):
+        import dashboard as d
+        feed = d.GroundFeed()
+        line = "$F,100,1,0,0,0,1,2,3,-65,9,17"
+        self.assertIsNone(feed.parse(line, 10)["battery_mv"])
+        feed.parse("1,4100,5000,85", 100)
+        self.assertEqual(feed.parse(line, 300)["battery_mv"], 4100)
+        old = feed.parse(line, 3100)
+        self.assertIsNone(old["battery_mv"])
+        self.assertIsNone(d.parse_log_line(d.record_to_log_line(old))["battery_mv"])
+        self.assertIsNone(feed.parse("1.4,4100,5000,85"))
+        self.assertIsNone(feed.parse("inf,4100,5000,85"))
 
 
 if __name__ == "__main__":

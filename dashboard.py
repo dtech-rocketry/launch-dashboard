@@ -24,6 +24,10 @@ import argparse
 import json
 import math
 import queue
+import re
+from wire import PREFIX
+import mission
+import sqlite3
 import socket
 import sys
 import threading
@@ -31,6 +35,7 @@ import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from pad_radio import PadLink, read_key
 
 ROOT = Path(__file__).resolve().parent
 DIST_DIR = ROOT / "dist"                      # built shadcn/ui dashboard (web/ -> vite build)
@@ -72,8 +77,8 @@ def _blank_record(now_ms: int) -> dict:
         "type": "telemetry",
         "t": now_ms,
         "flight_state": 0,
-        "battery_mv": 0,
-        "vbus_mv": 0,
+        "battery_mv": None,
+        "vbus_mv": None,
         "battery_percent": None,
         "alt_m": None,
         "peak_m": None,
@@ -102,11 +107,14 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
     if now_ms is None:
         now_ms = int(time.time() * 1000)
     parts = [p.strip() for p in line.strip().split(",")]
-    if len(parts) < 12 or parts[0] != "$F":
+    v2 = parts[0] == PREFIX
+    if (v2 and len(parts) != 13) or (not v2 and (len(parts) < 12 or parts[0] != "$F")):
         return None
     try:
         uptime_ms = float(parts[1])
-        flight_state = int(round(float(parts[2])))
+        flight_state = int(float(parts[2]))
+        if flight_state != float(parts[2]):
+            return None
         alt = float(parts[3])
         peak = float(parts[4])
         accel = float(parts[5])
@@ -115,8 +123,14 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
         yaw = float(parts[8])
         rssi = float(parts[9])
         snr = float(parts[10])
-        flags = int(round(float(parts[11])))
-    except ValueError:
+        flags = int(parts[11]) if v2 else int(round(float(parts[11])))
+        if v2:
+            seq = int(parts[12])
+            if not (0 <= seq <= 65535 and 0 <= flags <= 255 and
+                    0 <= uptime_ms <= 4294967295 and uptime_ms.is_integer() and
+                    all(abs(a) <= 180 for a in (roll, pitch, yaw))):
+                return None
+    except (ValueError, OverflowError):
         return None
     if not 0 <= flight_state <= 5 or not math.isfinite(uptime_ms):
         return None
@@ -133,10 +147,75 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
         "yaw_deg": round(yaw, 1) if math.isfinite(yaw) else None,
         "rssi_dbm": round(rssi, 1) if math.isfinite(rssi) else None,
         "snr_db": round(snr, 2) if math.isfinite(snr) else None,
+        **({"sequence": seq, "simulated": bool(flags & 64)} if v2 else {}),
         "imu_ok": bool(flags & 0x01),
         "gps_fix": (flags >> 1) & 0x03,
         "lora_ok": bool(flags & 0x10),
     }
+
+
+class GroundFeed:
+    """Carry slower sensors for at most three seconds within one connection."""
+
+    def __init__(self) -> None:
+        self.full = None
+        self.last_v2 = None
+        self.version = None
+        self.pending = []
+
+    def receive(self, hub, text):
+        if text.startswith(("$V,", "$F,", "$F2,")) or text[:1].isdigit():
+            self.pending = (self.pending + [(time.time_ns()//1000000, text[:512])])[-8:]
+        rec = self.parse(text)
+        if rec is not None:
+            hub.publish(rec, self.pending)
+            self.pending = []
+
+    def parse(self, text: str, now_ms: int | None = None) -> dict | None:
+        meta = re.fullmatch(r"\$V,(gs-[0-9]+),(fc-[0-9]+|unknown),(LIVE|SIM|UNKNOWN)(?:,(local|[a-f0-9]{12}),(local|[a-f0-9]{12}))?", text.strip())
+        if meta:
+            self.version = meta.groups()
+            return None
+        if not text.strip().startswith(("$F,", PREFIX + ",")):
+            rec = parse_telemetry_line(text, now_ms)
+            if rec is not None:
+                if self.version:
+                    gs, fc, mode, station, controller = self.version
+                    rec.update(station_build=station, flight_build=controller)
+                    self.version = None
+                    rec.update(station_version=gs, flight_version=fc)
+                    if mode != "UNKNOWN":
+                        rec["simulated"] = mode == "SIM"
+                rec["sensor_age_ms"] = 0
+                self.full = rec
+                if self.last_v2 is not None and 0 <= rec["t"] - self.last_v2 < 1000:
+                    return None
+            return rec
+        fast = parse_fast_line(text, now_ms)
+        if fast is None:
+            return None
+        if self.full is not None:
+            age = fast["t"] - self.full["t"]
+            uptime = self.full.get("uptime_s")
+            if not 0 <= age < 3000 or (uptime is not None and fast["uptime_s"] < uptime - 1.5):
+                self.full = None
+        if "sequence" in fast:
+            self.last_v2 = fast["t"]
+            return {**(self.full or _blank_record(fast["t"])), **fast, "sensor_age_ms": age if self.full else None}
+        # Compact angles are rounded degrees cast to signed int8 by FlightComputerSim.
+        # For ambiguous bytes, anchor the branch to a recent full precision frame.
+        for key in ATTITUDE_KEYS:
+            value = fast.get(key)
+            if value is None or abs(value) < 76 or not -128 <= value <= 127:
+                continue
+            anchor = self.full.get(key) if self.full else None
+            if anchor is None or not 0 <= fast["t"] - self.full["t"] < 1000:
+                fast[key] = None
+                continue
+            other = value - math.copysign(256, value)
+            distances = [abs((angle - anchor + 180) % 360 - 180) for angle in (value, other)]
+            fast[key] = None if min(distances) >= 52 else (value if distances[0] < distances[1] else other)
+        return {**(self.full or _blank_record(fast["t"])), **fast, "sensor_age_ms": age if self.full else None}
 
 
 def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
@@ -168,11 +247,13 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     if n < 4:
         return None
     try:
-        flight_state = int(round(float(parts[0])))
+        flight_state = int(float(parts[0]))
+        if flight_state != float(parts[0]):
+            return None
         battery_mv = int(round(float(parts[1])))
         vbus_mv = int(round(float(parts[2])))
         pct = int(round(float(parts[3])))
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if not 0 <= flight_state <= 5:
         return None
@@ -186,7 +267,7 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
     def as_float(s: str) -> float | None:
         try:
             v = float(s)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return v if math.isfinite(v) else None
 
@@ -210,7 +291,7 @@ def parse_telemetry_line(line: str, now_ms: int | None = None) -> dict | None:
         if accel is not None:
             rec["accel_g"] = round(accel, 3)
         if uptime is not None:
-            rec["uptime_s"] = round(uptime, 2)
+            rec["uptime_s"] = round(uptime, 3 if len(parts) >= 31 else 2)
 
     def parse_link(start: int) -> None:
         rssi = as_float(parts[start])
@@ -319,8 +400,8 @@ def record_to_log_line(rec: dict) -> str:
         [
             num("uptime_s", ".2f"),
             str(int(rec["flight_state"])),
-            str(int(rec["battery_mv"])),
-            str(int(rec["vbus_mv"])),
+            integer("battery_mv"),
+            integer("vbus_mv"),
             "" if pct is None else str(int(pct)),
             num("alt_m", ".2f"), num("peak_m", ".2f"), num("accel_g", ".3f"),
             num("baro_m", ".2f"), num("temp_c", ".2f"), num("press_hpa", ".2f"),
@@ -355,7 +436,7 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
             return None
         try:
             v = float(parts[i])
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
         return v if math.isfinite(v) else None
 
@@ -370,7 +451,7 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
     flight_state = ival(1)
     batt = ival(2)
     vbus = ival(3)
-    if flight_state is None or not 0 <= flight_state <= 5 or batt is None or vbus is None:
+    if flight_state is None or not 0 <= flight_state <= 5 or (batt is None and parts[2]) or (vbus is None and parts[3]):
         return None
     rec = _blank_record(now_ms)
     rec["flight_state"] = flight_state
@@ -378,7 +459,7 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
     rec["vbus_mv"] = vbus
     rec["battery_percent"] = ival(4)
     uptime = fval(0)
-    rec["uptime_s"] = None if uptime is None else round(uptime, 2)
+    rec["uptime_s"] = None if uptime is None else round(uptime, 3 if len(parts) >= 31 else 2)
     for key, idx, nd in (("alt_m", 5, 2), ("peak_m", 6, 2), ("accel_g", 7, 3)):
         v = fval(idx)
         rec[key] = None if v is None else round(v, nd)
@@ -399,6 +480,12 @@ def parse_log_line(line: str, now_ms: int | None = None) -> dict | None:
         rec["lora_ok"] = bval(21)
         rec["enc_count"] = ival(22)
         rec["motor_on"] = bval(23)
+        if len(parts) >= 31:
+            rec["sequence"] = ival(29)
+            rec["simulated"] = bval(30)
+            if len(parts) >= 37:
+                rec.update(sensor_age_ms=ival(31), recorded_ms=ival(32), station_version=parts[33],
+                           flight_version=parts[34], station_build=parts[35], flight_build=parts[36])
         if len(parts) >= 29:
             for key, idx in (("roll_deg", 24), ("pitch_deg", 25), ("yaw_deg", 26)):
                 v = fval(idx)
@@ -558,6 +645,11 @@ class DemoFlight:
 # --------------------------------------------------------------------------
 # Hub: fan-out of events to all connected browsers (SSE)
 # --------------------------------------------------------------------------
+class Archive(mission.Journal):
+    def __init__(self, folder):
+        super().__init__(folder, CSV_HEADER, record_to_log_line)
+
+
 class Hub:
     def __init__(self, record_path: str | None = None) -> None:
         self._lock = threading.Lock()
@@ -571,7 +663,15 @@ class Hub:
         }
         self._last_telemetry: dict | None = None
         self.fc_port: str | None = None
+        self.pad_link: PadLink | None = None
+        self.calibration_lock = threading.Lock()
+        self.last_received = None
+        self.archive = None
         self._record_lock = threading.Lock()
+        self.writer = None
+        self.closed = False
+        build = Path(__file__).with_name("BUILD_ID")
+        self.build = build.read_text().strip()[:12] if build.is_file() else "local"
         self._record_file = None
         if record_path:
             path = Path(record_path)
@@ -583,6 +683,11 @@ class Hub:
 
     def close(self) -> None:
         with self._record_lock:
+            self.closed = True
+            if self.writer:
+                if self.archive:
+                    self.writer.queue.put((self.archive.close, ()))
+                self.writer.close()
             if self._record_file:
                 self._record_file.close()
                 self._record_file = None
@@ -593,7 +698,7 @@ class Hub:
             self._clients.append(q)
             q.put_nowait(self._last_status)
             if self._last_telemetry is not None:
-                q.put_nowait(self._last_telemetry)
+                q.put_nowait({**self._last_telemetry, "cached": True})
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
@@ -617,22 +722,39 @@ class Hub:
                 "detail": detail,
                 "t": int(time.time() * 1000),
             }
+            if self.pad_link:
+                self.pad_link.reset()
             self._last_status = msg
+            self.last_received = None
             clients = list(self._clients)
+        self.event("transport " + state)
         self._broadcast(msg, clients)
 
-    def publish(self, rec: dict) -> None:
+    def _submit(self, fn, *args):
+        with self._record_lock:
+            if self.closed:
+                return
+            if not self.writer:
+                self.writer = mission.Writer()
+            self.writer.submit(fn, *args)
+
+    def event(self, text):
+        if self.archive:
+            self._submit(self.archive.event, text)
+
+    def publish(self, rec: dict, lines=()) -> None:
         if rec.get("type") != "telemetry":
             return
+        if self.archive:
+            rec = dict(rec, dashboard_build=self.build, received_ms=rec.get("t"))
+            self._submit(self.archive.append, rec, lines)
         with self._lock:
             self._last_telemetry = rec
+            self.last_received = time.monotonic()
             clients = list(self._clients)
             rec_file = self._record_file
         if rec_file is not None:
-            with self._record_lock:
-                if self._record_file is not None:
-                    self._record_file.write(record_to_log_line(rec))
-                    self._record_file.flush()
+            self._submit(rec_file.write, record_to_log_line(rec))
         self._broadcast(rec, clients)
 
     def _broadcast(self, msg: dict, clients: list[queue.Queue]) -> None:
@@ -643,7 +765,7 @@ class Hub:
                 # Slow browser: drop its oldest event and try once more.
                 try:
                     q.get_nowait()
-                    q.put_nowait(msg)
+                    q.put_nowait({**msg, "overrun": True})
                 except (queue.Empty, queue.Full):
                     pass
 
@@ -763,6 +885,92 @@ FC_ACTIONS = {
 }
 
 
+def calibration_guard(hub: Hub) -> str:
+    if not hub.fc_port and not hub.pad_link:
+        return "Pair the flight computer for LoRa or configure --fc-port for USB."
+    if hub.pad_link and not hub.pad_link.available():
+        return "Waiting for a paired LoRa beacon from an idle flight computer."
+    with hub._lock:
+        status = hub._last_status
+        r = hub._last_telemetry or {}
+        if status["source"] != "gs" or status["state"] != "connected":
+            return "Live ground station required."
+        if hub.last_received is None or time.monotonic() - hub.last_received >= 3:
+            return "Waiting for fresh telemetry."
+        if (r.get("sensor_age_ms") or 0)>1000:
+            return "Waiting for a fresh sensor snapshot."
+        if r.get("simulated"):
+            return "Simulation cannot calibrate hardware."
+        if r.get("flight_state") != 0:
+            return "Flight computer must be IDLE."
+        if r.get("imu_ok") is not True or r.get("bme_ok") is not True:
+            return "Waiting for healthy IMU and barometer."
+    return ""
+
+
+def calibrate_pad(hub: Hub, action: str) -> tuple[bool, str]:
+    if not hub.calibration_lock.acquire(blocking=False):
+        return False, "Calibration already running."
+    try:
+        reason = calibration_guard(hub)
+        if reason:
+            return False, reason
+        if action not in FC_ACTIONS:
+            return False, "Unknown action."
+        if hub.pad_link:
+            result = hub.pad_link.calibrate()
+        else:
+            result = run_fc_action(hub.fc_port, action)
+        hub.event("calibration " + ("confirmed" if result[0] else "unconfirmed"))
+        return result
+    finally:
+        hub.calibration_lock.release()
+
+
+def calibration_reply(ser: WinSerialPort, timeout: float = 8.0) -> tuple[bool, str]:
+    deadline = time.monotonic() + timeout
+    buffer = b""
+    started = False
+    imu = baro = ""
+    while time.monotonic() < deadline:
+        buffer += ser.read(512)
+        while b"\n" in buffer:
+            raw, buffer = buffer.split(b"\n", 1)
+            line = raw.decode("ascii", "replace").strip()
+            if line.startswith("[CAL] start:"):
+                started, imu, baro = True, "", ""
+            elif started and line.startswith("[CAL] IMU:"):
+                imu = line[11:].strip()
+            elif started and line.startswith("[CAL] BARO:"):
+                baro = line[12:].strip()
+            elif started and line.startswith("[CAL] done:"):
+                ok = bool(re.search(r"\|g\|=[0-9.]+ g", imu) and "gyro bias" in imu
+                          and re.search(r"pad pressure [0-9.]+ hPa", baro))
+                return ok, f"IMU {imu or 'unconfirmed'} / Barometer {baro or 'unconfirmed'}"
+        buffer = buffer[-4096:]
+    return False, "No complete firmware response. Calibration unconfirmed."
+
+
+def check_usb_pose(ser: WinSerialPort, timeout: float = 3.0) -> str:
+    """Check the directly connected device before writing anything."""
+    deadline = time.monotonic() + timeout
+    buf = b""
+    while time.monotonic() < deadline:
+        buf += ser.read(512)
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            fields = line.strip().split(b",")
+            if fields[0] != b"$FC" or len(fields) < 24:
+                continue
+            if fields[1:3] != [b"IDLE", b"LIVE"]:
+                return "USB flight computer is not in live IDLE."
+            if fields[11:13] != [b"1", b"1"] or fields[23] != b"0":
+                return "Check USB IMU, barometer and motor status."
+            return ""
+        buf = buf[-4096:]
+    return "No fresh $FC USB telemetry. Check port and firmware."
+
+
 def run_fc_action(port: str | None, action: str) -> tuple[bool, str]:
     cmds = FC_ACTIONS.get(action)
     if not cmds:
@@ -774,13 +982,17 @@ def run_fc_action(port: str | None, action: str) -> tuple[bool, str]:
     except OSError as exc:
         return False, f"cannot open flight computer on {port}: {exc}"
     try:
+        ser.discard_input()
+        reason = check_usb_pose(ser)
+        if reason:
+            return False, reason
         ser.write(("\n".join(cmds) + "\n").encode("ascii"))
-        time.sleep(0.05)
+        return calibration_reply(ser)
     except OSError as exc:
-        return False, f"write to {port} failed: {exc}"
+        return False, f"serial communication with {port} failed: {exc}"
     finally:
         ser.close()
-    return True, f"sent {', '.join(cmds)} to flight computer on {port}"
+
 
 
 def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 115200) -> None:
@@ -798,8 +1010,10 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
             time.sleep(0.1)
             ser.discard_input()  # skip any stale lines buffered while nobody was reading
             buf = b""
-            last_full: dict | None = None
+            feed = GroundFeed()
             while not stop.is_set():
+                if hub.pad_link:
+                    hub.pad_link.pump(ser.write)
                 chunk = ser.read(512)
                 if not chunk:
                     continue
@@ -807,19 +1021,9 @@ def run_serial_source(hub: Hub, port: str, stop: threading.Event, baud: int = 11
                 while b"\n" in buf:
                     raw, buf = buf.split(b"\n", 1)
                     text = raw.decode("ascii", "replace").strip()
-                    if text.startswith("$F,"):
-                        # 50 Hz compact binary frame: overlay its live fields on
-                        # the last full telemetry record (sensors, battery, GPS...).
-                        fast = parse_fast_line(text)
-                        if fast is not None:
-                            base = dict(last_full) if last_full is not None else _blank_record(fast["t"])
-                            base.update(fast)
-                            hub.publish(base)
+                    if hub.pad_link and hub.pad_link.accept(text):
                         continue
-                    rec = parse_telemetry_line(text)
-                    if rec is not None:
-                        last_full = rec
-                        hub.publish(rec)
+                    feed.receive(hub, text)
                 if len(buf) > 4096:
                     buf = b""
         except OSError as exc:
@@ -841,8 +1045,11 @@ def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None
                 sock.settimeout(0.5)
                 hub.publish_status("gs", "connected", f"Connected to ground station {host}:{port}")
                 buf = b""
+                feed = GroundFeed()
                 while not stop.is_set():
                     try:
+                        if hub.pad_link:
+                            hub.pad_link.pump(sock.sendall)
                         chunk = sock.recv(1024)
                     except socket.timeout:
                         continue
@@ -851,9 +1058,10 @@ def run_gs_source(hub: Hub, host: str, port: int, stop: threading.Event) -> None
                     buf += chunk
                     while b"\n" in buf:
                         raw, buf = buf.split(b"\n", 1)
-                        rec = parse_telemetry_line(raw.decode("ascii", "replace"))
-                        if rec is not None:
-                            hub.publish(rec)
+                        text = raw.decode("ascii", "replace").strip()
+                        if hub.pad_link and hub.pad_link.accept(text):
+                            continue
+                        feed.receive(hub, text)
                 hub.publish_status("gs", "disconnected", "Ground station closed the connection")
         except OSError as exc:
             hub.publish_status("gs", "disconnected", f"Ground station not reachable at {host}:{port} ({exc})")
@@ -877,31 +1085,44 @@ def run_demo_source(hub: Hub, stop: threading.Event, interval: float = 0.1) -> N
 def run_replay_source(hub: Hub, path: str, stop: threading.Event, max_gap: float = 3.0) -> None:
     hub.publish_status("replay", "connecting", f"Loading {path}")
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        if str(path).endswith(".sqlite3"):
+            lines = mission.replay(path)
+        else:
+            lines = Path(path).open(encoding="utf-8")
     except OSError as exc:
         hub.publish_status("replay", "disconnected", f"Cannot read {path}: {exc}")
         return
     hub.publish_status("replay", "connected", f"Replaying {Path(path).name}")
     prev_uptime: float | None = None
     first = True
-    for line in lines:
-        if stop.is_set():
-            return
-        rec = parse_log_line(line)
-        if rec is None:
-            continue
-        uptime = rec.get("uptime_s")
-        if not first:
-            if uptime is not None and prev_uptime is not None:
-                dt = uptime - prev_uptime
-                stop.wait(dt if 0.0 < dt <= max_gap else 0.5)
-            else:
-                stop.wait(0.5)
-        if stop.is_set():
-            return
-        hub.publish(rec)
-        first = False
-        prev_uptime = uptime if uptime is not None else prev_uptime
+    try:
+        for line in lines:
+            if stop.is_set():
+                return
+            rec = line if isinstance(line,dict) else parse_log_line(line)
+            if rec is None:
+                continue
+            uptime = rec.get("uptime_s")
+            if isinstance(line,dict):
+                uptime = line["t"]/1000
+            elif rec.get("recorded_ms") is not None:
+                uptime = rec["recorded_ms"]/1000
+            if not first:
+                if uptime is not None and prev_uptime is not None:
+                    dt = uptime - prev_uptime
+                    stop.wait(max(0.0, dt) if isinstance(line,dict) else dt if 0.0 < dt <= max_gap else 0.5)
+                else:
+                    stop.wait(0.5)
+            if stop.is_set():
+                return
+            hub.publish(rec)
+            first = False
+            prev_uptime = uptime if uptime is not None else prev_uptime
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+        hub.publish_status("replay","disconnected",f"Replay failed: {exc}")
+        return
+    finally:
+        lines.close()
     hub.publish_status("replay", "finished", f"Replay of {Path(path).name} finished")
 
 
@@ -913,11 +1134,42 @@ def make_handler(hub: Hub, stop: threading.Event):
         protocol_version = "HTTP/1.1"
         server_version = "LaunchDashboard/1.1"
 
+        def handle(self) -> None:
+            try:
+                super().handle()
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                # A browser tab can close while this handler waits for another request.
+                self.close_connection = True
+
         def log_message(self, fmt: str, *args) -> None:  # keep console quiet
             return
 
         def do_GET(self) -> None:  # noqa: N802 (http.server naming)
             path = self.path.split("?", 1)[0]
+            if path == "/history" or path.startswith("/history/"):
+                if (self.client_address[0] not in ("127.0.0.1", "::1")
+                        or not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", self.headers.get("Host", ""))
+                        or self.headers.get("X-Darc-Local") != "1" or not hub.archive):
+                    self._send(403, b"Local archives unavailable")
+                    return
+                try:
+                    if hub.writer:
+                        hub.writer.drain()
+                    root = hub.archive.folder
+                    active = hub.archive.file
+                    names = sorted((f.name for f in root.glob("*.csv")
+                                    if re.fullmatch(r"[0-9]{8}-[0-9]{6}Z-[0-9]+\.csv", f.name)
+                                    and not f.is_symlink() and f.is_file()
+                                    and (not active or Path(active.name) != f)), reverse=True)
+                    if path == "/history":
+                        self._send(200, json.dumps(names).encode(), "application/json")
+                    elif path[9:] in names:
+                        self._send(200, (root / path[9:]).read_bytes(), "text/csv")
+                    else:
+                        self._send(404, b"Archive unavailable")
+                except OSError:
+                    self._send(503, b"Archive unavailable")
+                return
             if path in ("/", "/index.html"):
                 self._serve_file(DIST_INDEX, "text/html; charset=utf-8")
             elif path.startswith("/assets/"):
@@ -927,12 +1179,22 @@ def make_handler(hub: Hub, stop: threading.Event):
                     return
                 ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
                 self._serve_file(DIST_ASSETS / name, ASSET_MIME.get(ext, "application/octet-stream"))
+            elif path in {"/models/rocket.json", "/models/rocket.bin",
+                          *(f"/models/flap-{i}.bin" for i in range(4))}:
+                mime = "application/json" if path.endswith(".json") else "application/octet-stream"
+                self._serve_file(DIST_DIR / path[1:], mime)
             elif path == "/events":
                 self._sse()
             elif path == "/healthz":
                 payload = {
                     "ok": True,
                     "clients": hub.client_count(),
+                    "dashboard_build": hub.build,
+                    "recording_drops": hub.writer.dropped if hub.writer else 0,
+                    "archive": ((hub.writer.error if hub.writer else None) or hub.archive.error or ("active" if hub.archive.file else "ready")) if hub.archive else "off",
+                    "recording": hub._record_file is not None,
+                    "calibration_block": calibration_guard(hub),
+                    "calibration_route": "LoRa" if hub.pad_link else "USB" if hub.fc_port else None,
                     "status": hub._last_status,  # noqa: SLF001 (internal read)
                 }
                 self._send(200, json.dumps(payload).encode("utf-8"), "application/json")
@@ -946,7 +1208,7 @@ def make_handler(hub: Hub, stop: threading.Event):
                 return
             try:
                 length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
+            except (ValueError, OverflowError):
                 length = 0
             body = self.rfile.read(length) if length > 0 else b"{}"
             try:
@@ -954,7 +1216,13 @@ def make_handler(hub: Hub, stop: threading.Event):
             except (ValueError, UnicodeDecodeError):
                 req = {}
             action = str(req.get("action", "")) if isinstance(req, dict) else ""
-            ok, detail = run_fc_action(hub.fc_port, action)
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send(403, b"commands require local dashboard", "text/plain")
+                return
+            if self.headers.get_content_type() != "application/json":
+                self._send(415, b"expected JSON", "text/plain")
+                return
+            ok, detail = calibrate_pad(hub, action)
             self._send(200, json.dumps({"ok": ok, "detail": detail}).encode("utf-8"), "application/json")
 
         def _serve_file(self, file: Path, ctype: str) -> None:
@@ -1009,12 +1277,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--gs-port", type=int, default=5005, help="ground station TCP port (default 5005)")
     p.add_argument("--serial", metavar="PORT",
                    help="read telemetry from the ground station's USB serial port (e.g. COM9) instead of Wi-Fi TCP")
+    p.add_argument("--pad-key", type=Path, help="LoRa calibration pairing key (default ~/.darc-pad.key)")
     p.add_argument("--fc-port", metavar="PORT",
                    help="flight computer USB serial port (e.g. COM8) for dashboard commands such as the Zero button")
     p.add_argument("--bind", default="127.0.0.1", help="HTTP bind address (default 127.0.0.1)")
     p.add_argument("--http-port", type=int, default=8080, help="HTTP port for the dashboard (default 8080)")
     p.add_argument("--demo", action="store_true", help="serve a synthetic demo flight instead of the ground station")
     p.add_argument("--replay", metavar="CSV", help="replay a CSV recorded with --record instead of the ground station")
+    p.add_argument("--archive-dir", type=Path, default=Path.home() / ".darc" / "flights")
+    p.add_argument("--no-archive", action="store_true")
     p.add_argument("--record", metavar="CSV", help="append all telemetry to this CSV log file")
     p.add_argument("--no-browser", action="store_true", help="do not open the dashboard in the default browser")
     return p
@@ -1024,7 +1295,15 @@ def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     stop = threading.Event()
     hub = Hub(record_path=args.record)
+    if not (args.no_archive or args.demo or args.replay):
+        hub.archive = Archive(args.archive_dir)
     hub.fc_port = args.fc_port
+    if args.fc_port and args.pad_key:
+        raise SystemExit("Choose direct USB (--fc-port) or LoRa (--pad-key).")
+    key_path = args.pad_key or Path.home() / ".darc-pad.key"
+    if not args.fc_port and not args.demo and not args.replay and (args.pad_key or key_path.is_file()):
+        hub.pad_link = PadLink(read_key(key_path))
+        print("Pad calibration via paired LoRa")
 
     if args.demo:
         source_thread = threading.Thread(target=run_demo_source, args=(hub, stop), name="demo-source", daemon=True)

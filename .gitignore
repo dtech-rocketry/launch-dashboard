@@ -4,3 +4,5 @@ web/node_modules/
 *.log
 *.err
 telemetry-log.csv
+
+*.key
