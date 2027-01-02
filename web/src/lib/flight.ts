@@ -1,3 +1,4 @@
+import SequenceTracker from './continuity.js';
 import type { Frame } from './session';
 import { STATE_NAMES } from './telemetry';
 
@@ -15,7 +16,13 @@ export function fix(r?: Frame): Fix | null {
     Math.abs(r.lon) > 180
   )
     return null;
-  return { lat: r.lat, lon: r.lon, time: r.time, gap: r.gap, landed: r.flight_state === 5 };
+  return {
+    lat: r.lat,
+    lon: r.lon,
+    time: r.time - (r.sensor_age_ms ?? 0) / 1000,
+    gap: r.gap,
+    landed: r.flight_state === 5,
+  };
 }
 export function offset(origin: Fix, point: Fix) {
   const rad = Math.PI / 180;
@@ -33,13 +40,17 @@ export function offset(origin: Fix, point: Fix) {
   };
 }
 export function continuity(rows: Frame[], index: number) {
+  const tracker = new SequenceTracker();
+  const first = rows[Math.max(0, index - 120)];
+  if (first) tracker.push(first.sequence, first.uptime_s, { skipped: 0 });
   const intervals = [];
   for (let i = Math.max(1, index - 119); i <= index; i++) {
     const r = rows[i],
       p = rows[i - 1];
     const dt = r.uptime_s != null && p.uptime_s != null ? r.uptime_s - p.uptime_s : null;
-    const delta = r.sequence == null || p.sequence == null ? null : (r.sequence - p.sequence + 65536) % 65536;
-    intervals.push({ delta, dt, gap: r.gap, time: r.time });
+    const bin = { dt, gap: r.gap, time: r.time, skipped: 0 };
+    tracker.push(r.sequence, r.uptime_s, bin);
+    intervals.push(bin);
   }
   const sorted = intervals
     .map((x) => x.dt)
@@ -54,21 +65,25 @@ export function continuity(rows: Frame[], index: number) {
   let missing = 0,
     observed = 0;
   const measured = rows[index]?.sequence != null;
-  const bins = intervals.map(({ delta, dt, gap, time }) => {
+  const bins = intervals.map((bin) => {
+    if (measured) return bin;
+    const { dt, time, gap } = bin;
     const valid = dt != null && dt > 0;
-    if (measured) {
-      const usable = dt != null && dt > 0 && delta != null && delta > 0 && delta < 32768;
-      const skipped = usable ? delta - 1 : 0;
-      if (usable) observed++;
-      missing += skipped;
-      return { dt, time, gap, skipped };
-    }
     const skipped = valid && period ? Math.max(0, Math.round(dt / period) - 1) : 0;
     if (valid) observed++;
     missing += skipped;
     return { dt, time, gap, skipped };
   });
+  if (measured) {
+    missing = tracker.missing;
+    observed = tracker.received;
+  }
   return {
+    late: tracker.late,
+    duplicates: tracker.duplicates,
+    pending: tracker.pending.size,
+    confirmed: tracker.confirmed,
+    resets: tracker.resets,
     measured,
     bins,
     period,

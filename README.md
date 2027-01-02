@@ -341,3 +341,36 @@ Run `python -m unittest discover` for an automated rehearsal.
 
 Use the generated wire.py from telemetry-protocol. The CI package includes
 the Python bridge and built web assets, with no pairing key.
+
+## Mission journal and replay
+
+Each live archive writes a CSV and a SQLite journal alongside it. The
+journal includes up to 30 seconds of recent IDLE context (3000-row cap),
+source telemetry lines received by the bridge, decoded samples, receive
+time, sequence, events, build tags and completion status. It excludes
+paired control frames. Source lines are host telemetry, not raw RF bytes.
+A bounded worker queue protects the receiver against disk stalls. See
+/healthz for recording_drops and archive status. A crash can leave a
+partial final batch. The first committed batch is marked interrupted until
+the writer records a clean ending.
+
+Use `python dashboard.py --replay PATH.sqlite3` for receipt-time replay,
+or open a CSV from History. SQLite and CSV files may include coordinates.
+The optional legacy --record file retains its old columns. File replay now
+keeps the full recording in RAM. Live history remains bounded.
+
+Press Ctrl K for workspace search. Use Events for phase changes, packet
+anomalies and bookmarks. B marks the selected frame. Export JSON before
+leaving to preserve browser annotations. Home, End, Space and the arrow
+keys navigate playback. Session tools offers header units and a plot PNG.
+Pop-out windows can save a position for the next launch, subject to browser
+restrictions. The Inspector shows field quality. Preflight pauses when the
+slow snapshot exceeds one second. The landing map uses the snapshot age,
+not the latest fast-frame time. Unavailable sensor timestamps cannot be
+inferred from a legacy feed.
+
+Vehicle includes orthographic presets, separate hull and flap views,
+axes, adjustable clipping, a fixed ghost of a selected hull pose and an
+illustrative exploded hinge view. Use Compare CSV followed by Compare poses
+for two synchronized recordings. Offsets in explode mode are illustrative.
+The model uses quaternion interpolation and does not infer missing angles.

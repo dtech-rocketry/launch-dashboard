@@ -40,6 +40,11 @@ export interface TelemetryRecord {
   pmu_ok: boolean | null;
   lora_ok: boolean | null;
   enc_count: number | null;
+  sensor_age_ms?: number;
+  received_ms?: number;
+  station_build?: string;
+  flight_build?: string;
+  dashboard_build?: string;
   station_version?: string;
   flight_version?: string;
   sequence?: number;
@@ -98,6 +103,11 @@ export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryReco
     pmu_ok: bool(raw.pmu_ok),
     lora_ok: bool(raw.lora_ok),
     enc_count: num(raw.enc_count),
+    sensor_age_ms: num(raw.sensor_age_ms) ?? undefined,
+    received_ms: num(raw.received_ms) ?? undefined,
+    station_build: raw.station_build,
+    flight_build: raw.flight_build,
+    dashboard_build: raw.dashboard_build,
     station_version: raw.station_version,
     flight_version: raw.flight_version,
     sequence:

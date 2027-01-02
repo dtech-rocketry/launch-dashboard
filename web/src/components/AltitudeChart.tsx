@@ -190,6 +190,20 @@ export function Profile({
       inspect(e);
     };
     canvas.onpointermove = (e) => {
+      if (!e.buttons && rows.length) {
+        const bounds = canvas.getBoundingClientRect();
+        const t = start + (span * (e.clientX - bounds.left - left)) / (bounds.width - left - right);
+        const row = rows[lookup(rows, t)];
+        canvas.title =
+          row.time.toFixed(3) +
+          ' s / ' +
+          (row.alt_m ?? '--') +
+          ' m / ' +
+          (row.velocity?.toFixed(2) ?? '--') +
+          ' m/s / ' +
+          (row.accel_g ?? '--') +
+          ' g';
+      }
       if (e.buttons) inspect(e);
     };
     return () => {

@@ -88,6 +88,42 @@ export function Operations({
         </span>
       </div>
     );
+  const age = r.sensor_age_ms ?? 0;
+  function quality(key: string, value: unknown) {
+    if (value == null) return 'Unknown';
+    if (source === 'Simulation') return 'Simulated';
+    if (source === 'Last known') return 'Stale';
+    if (['velocity', 'speed', 'high', 'load'].includes(key)) return 'Estimated';
+    if (
+      [
+        'lat',
+        'lon',
+        'gps_alt_m',
+        'gps_view',
+        'gps_sats',
+        'enc_count',
+        'motor_on',
+        'battery_mv',
+        'battery_percent',
+        'vsys_mv',
+        'bme_ok',
+        'pmu_ok',
+        'vbus_mv',
+        'temp_c',
+        'baro_m',
+        'press_hpa',
+      ].includes(key) &&
+      age > 1000
+    )
+      return 'Stale';
+    if (
+      (key.endsWith('_ok') && !value) ||
+      (key.endsWith('_deg') && r.imu_ok === false) ||
+      (['lat', 'lon', 'gps_alt_m'].includes(key) && !fix(r))
+    )
+      return 'Invalid';
+    return 'Valid';
+  }
   if (view === 'Inspector')
     return (
       <div className="analysis">
@@ -104,7 +140,9 @@ export function Operations({
           .filter(([k]) => k.includes(query))
           .map(([k, v]) => (
             <div className="row" key={k}>
-              <span>{k}</span>
+              <span>
+                <span>{k}</span> <small>{quality(k, v)}</small>
+              </span>
               <b>
                 {v == null
                   ? '—'
@@ -141,12 +179,16 @@ export function Operations({
         : r.flight_version === 'fc-2' && r.station_version === 'gs-2' && r.sequence != null,
     ],
   ];
-  const fresh = source === 'Live';
+  const fresh = source === 'Live' && age <= 1000;
   return (
     <div className="analysis">
       <small>
         {source} / {status}
       </small>
+      <p>
+        Sensor age {r.sensor_age_ms == null ? 'unknown' : age + ' ms'} / FC {r.flight_build ?? 'unknown'} / GS{' '}
+        {r.station_build ?? 'unknown'} / UI {r.dashboard_build ?? 'local'}
+      </p>
       <h2>
         {fresh
           ? checks.filter(([, v]) => v === true).length + ' / ' + checks.length + ' observed'

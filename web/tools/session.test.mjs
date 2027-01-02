@@ -82,9 +82,18 @@ test('encoder scale supports either direction and refuses extrapolation', async 
   );
   const scale = { closed: 100, open: -20, degrees: 60 };
   assert.equal(brakeAngle(40, scale), 30);
-  assert.equal(brakeAngle(70,{...scale,points:[[40,20]]}),10);
-  assert.equal(brakeAngle(10,{...scale,points:[[40,20]]}),40);
-  assert.equal(brakeAngle(10,{...scale,points:[[40,20],[50,30]]}),null);
+  assert.equal(brakeAngle(70, { ...scale, points: [[40, 20]] }), 10);
+  assert.equal(brakeAngle(10, { ...scale, points: [[40, 20]] }), 40);
+  assert.equal(
+    brakeAngle(10, {
+      ...scale,
+      points: [
+        [40, 20],
+        [50, 30],
+      ],
+    }),
+    null,
+  );
   assert.equal(brakeAngle(101, scale), null);
   assert.equal(brakeAngle(40, null), null);
   assert.equal(brakeAngle(null, scale), null);
@@ -101,4 +110,32 @@ test('sequence rollover, duplicate, restart and simulation export', () => {
   rows[3].uptime_s = 0;
   rows[3].sequence = 50;
   assert.equal(continuity(rows, 3).missing, 1);
+});
+
+test('late packets reconcile holes, duplicates never count as loss', () => {
+  const s = parseCsv(
+    'uptime_s,flight_state,alt_m,sequence\n' +
+      [100, 102, 101, 103, 103].map((n) => n / 50 + ',2,0,' + n).join('\n'),
+  );
+  const stats = continuity(s.rows, 4);
+  assert.equal(stats.missing, 0);
+  assert.equal(stats.late, 1);
+  assert.equal(stats.duplicates, 1);
+});
+test('GPS carries its own age and cached rows are not new fixes', () => {
+  const s = parseCsv(
+    'uptime_s,flight_state,alt_m,gps_fix,lat,lon,sensor_age_ms\n0,0,1,1,37,-122,0\n2.9,0,1,1,37,-122,2900',
+  );
+  assert.equal(s.fixes.length, 1);
+  assert.equal(fix(s.rows[1]).time, 0);
+});
+
+test('long archive replay retains the entire timeline', () => {
+  const trace =
+    'uptime_s,flight_state,alt_m,sequence\n' +
+    Array.from({ length: 200001 }, (_, i) => i / 50 + ',1,0,' + (i % 65536)).join('\n');
+  const session = parseCsv(trace);
+  assert.equal(session.rows.length, 200001);
+  assert.equal(session.dropped, 0);
+  assert.equal(session.rows.at(-1).time, 4000);
 });

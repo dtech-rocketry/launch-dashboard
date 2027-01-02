@@ -37,6 +37,7 @@ export default function App() {
   const [dock, setDock] = useState(() => localStorage.getItem('darc.dock') || 'Right');
   const [split, setSplit] = useState(() => Number(localStorage.getItem('darc.split')) || 66);
   const [scale, setScale] = useState<BrakeScale | null>(null);
+  const [feet, units] = useState(() => localStorage.getItem('darc.feet') === '1');
   const [day, theme] = useState(false);
 
   const dialog = useRef<HTMLDialogElement>(null);
@@ -119,7 +120,7 @@ export default function App() {
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
       if (
-        dialog.current?.open ||
+        document.querySelector('dialog[open]') ||
         e.metaKey ||
         e.altKey ||
         e.ctrlKey ||
@@ -128,6 +129,18 @@ export default function App() {
       )
         return;
       if (e.key === 'Escape') follow();
+      if (rows.length && !(e.target instanceof HTMLButtonElement)) {
+        if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          seek(e.key === 'Home' ? 0 : rows.length - 1);
+        }
+        if (e.key === ' ') {
+          e.preventDefault();
+          if (cursor == null) seek(0);
+          setPlaying((v) => !v);
+        }
+        if (e.key.toLowerCase() === 'b') session.mark(index, 'Bookmark');
+      }
       if (rows.length && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
         e.preventDefault();
         const direction = e.key === 'ArrowRight' ? 1 : -1;
@@ -136,7 +149,7 @@ export default function App() {
     };
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
-  }, [index, rows, seek]);
+  }, [index, rows, seek, session, cursor]);
   const mode =
     source === 'demo' || r?.simulated
       ? 'Simulation'
@@ -227,13 +240,14 @@ export default function App() {
           {reviewing && <button onClick={follow}>Return to feed</button>}
         </aside>
       )}
-      <Metrics r={r} />
+      <Metrics r={r} feet={feet} />
       <div
         className="workspace"
         style={{ '--chart': split + 'fr', '--craft': 100 - split + 'fr' } as React.CSSProperties}
       >
         <Station
-          brake={brakeAngle(r?.enc_count, scale)}
+          reference={reference}
+          brake={brakeAngle((r?.sensor_age_ms ?? 0) > 1000 ? null : r?.enc_count, scale)}
           session={session}
           index={index}
           day={day}
@@ -350,6 +364,32 @@ export default function App() {
           </button>
         </h2>
         <p>{session.detail}</p>
+        <label className="setting">
+          Header units
+          <select
+            value={feet ? 'ft' : 'm'}
+            onChange={(e) => {
+              units(e.target.value === 'ft');
+              localStorage.setItem('darc.feet', e.target.value === 'ft' ? '1' : '0');
+            }}
+          >
+            <option value="m">Metres</option>
+            <option value="ft">Feet</option>
+          </select>
+        </label>
+        <button
+          onClick={() => {
+            const a = document.createElement('a');
+            const canvas = document.querySelector<HTMLCanvasElement>('canvas.profile');
+            if (canvas) {
+              a.href = canvas.toDataURL();
+              a.download = 'profile.png';
+              a.click();
+            }
+          }}
+        >
+          Save plot PNG
+        </button>
         <History
           open={(f, comparison) => {
             compare.current = comparison;

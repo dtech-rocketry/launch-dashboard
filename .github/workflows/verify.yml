@@ -10,6 +10,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - run: Set-Content -Path BUILD_ID -Value $env:GITHUB_SHA -Encoding ascii
       - run: python -m unittest discover
       - run: npm ci
         working-directory: web
@@ -29,6 +30,8 @@ jobs:
             dist/
             dashboard.py
             wire.py
+            BUILD_ID
+            mission.py
             pad_radio.py
             link_lab.py
             README.md

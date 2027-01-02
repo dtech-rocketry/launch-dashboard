@@ -1,6 +1,7 @@
 import { fix, makeReport, type Report } from './flight';
 export { continuity, offset, fix } from './flight';
-import { normalizeTelemetry, STALE_MS, type TelemetryRecord } from './telemetry';
+import SequenceTracker from './continuity.js';
+import { STATE_NAMES, normalizeTelemetry, STALE_MS, type TelemetryRecord } from './telemetry';
 export type Frame = TelemetryRecord & {
   time: number;
   velocity: number | null;
@@ -23,6 +24,14 @@ function peak(a?: number | null, b?: number | null) {
   return a == null ? (b ?? null) : b == null ? a : Math.max(a, b);
 }
 export class Session {
+  private tracker = new SequenceTracker();
+  timeline: { at: number; text: string; seconds: number }[] = [];
+  mark(i: number, text: string) {
+    const row = this.rows[i];
+    if (!row) return;
+    this.timeline.push({ at: i + this.dropped, text, seconds: row.time });
+    if (this.timeline.length > 25000) this.timeline.splice(0, 1000);
+  }
   rows: Frame[] = [];
   reports: Report[] = [];
   fixes: number[] = [];
@@ -44,6 +53,7 @@ export class Session {
   }
   setStatus(source: string, status: string, detail: string) {
     if (source !== this.source && this.rows.length) Object.assign(this, new Session());
+    if (this.rows.length && status !== this.status) this.mark(this.rows.length - 1, 'Transport / ' + status);
     this.source = source;
     this.status = status;
     this.detail = detail;
@@ -90,7 +100,31 @@ export class Session {
       speed: peak(base?.speed, velocity == null ? null : Math.abs(velocity)),
       load: peak(base?.load, rec.accel_g == null ? null : Math.abs(rec.accel_g)),
     });
-    if (fix(this.rows.at(-1))) this.fixes.push(this.rows.length - 1);
+    const id = this.rows.length - 1;
+    if (!prev || rec.flight_state !== prev.flight_state)
+      this.mark(id, 'Phase / ' + (STATE_NAMES[rec.flight_state ?? -1] ?? 'Unknown'));
+    if (gap) this.mark(id, reset ? 'Clock reset' : 'Telemetry interruption');
+    if (reset) this.tracker = new SequenceTracker();
+    const missed = { skipped: 0 };
+    const verdict = this.tracker.push(rec.sequence, rec.uptime_s, missed);
+    if (verdict !== 'received' && verdict !== 'unknown' && verdict !== 'start')
+      this.mark(id, 'Link / ' + verdict + (missed.skipped ? ' / ' + missed.skipped : ''));
+    for (const key of ['imu_ok', 'bme_ok', 'pmu_ok', 'lora_ok', 'gps_fix', 'simulated'] as const)
+      if (prev && prev[key] !== rec[key]) this.mark(id, key + ' / ' + (rec[key] ?? 'unknown'));
+    if (prev && (prev.sensor_age_ms ?? 0) > 1000 !== (rec.sensor_age_ms ?? 0) > 1000)
+      this.mark(id, (rec.sensor_age_ms ?? 0) > 1000 ? 'Slow sensors stale' : 'Sensor cache changed');
+    const nextFix = fix(this.rows.at(-1)),
+      lastFix = fix(this.rows[this.fixes.at(-1) ?? -1]);
+    if (
+      nextFix &&
+      (!lastFix ||
+        fresh ||
+        rec.sensor_age_ms == null ||
+        rec.sensor_age_ms === 0 ||
+        rec.sensor_age_ms < (prev?.sensor_age_ms ?? 0) ||
+        (nextFix.time - lastFix.time > 0.25 && (nextFix.lat !== lastFix.lat || nextFix.lon !== lastFix.lon)))
+    )
+      this.fixes.push(this.rows.length - 1);
     if (rec.flight_state === 5 && !this.reported) {
       this.reported = true;
       this.reports.push(
@@ -106,7 +140,7 @@ export class Session {
       if (this.reports.length > 30) this.reports.shift();
     }
     this.last = now;
-    if (this.rows.length > 200000) {
+    if (this.source !== 'replay' && this.rows.length > 200000) {
       this.rows.splice(0, 10000);
       this.dropped += 10000;
       this.fixes = this.fixes.filter((i) => i >= 10000).map((i) => i - 10000);
@@ -136,10 +170,12 @@ export function parseCsv(text: string) {
   for (const line of lines) {
     if (!line.trim()) continue;
     const cells = line.split(',');
-    const data: Record<string, number | boolean | null> = {};
+    const data: Record<string, number | boolean | string | null> = {};
     keys.forEach((key, i) => {
       const v = cells[i]?.trim();
       if (!v) data[key] = null;
+      else if (key.endsWith('_version') || key.endsWith('_build'))
+        data[key] = /^[a-z0-9-]{1,32}$/i.test(v) ? v : null;
       else if (key.endsWith('_ok') || key === 'motor_on' || key === 'simulated')
         data[key] = v === '1' || v === 'true' ? true : v === '0' || v === 'false' ? false : null;
       else data[key] = Number(v);
@@ -147,15 +183,25 @@ export function parseCsv(text: string) {
     const r = normalizeTelemetry(data);
     if (r.uptime_s == null || cells.length !== keys.length || r.flight_state == null)
       throw Error('Invalid time, state or column count at row ' + (session.rows.length + 2));
-    session.append(r, r.uptime_s * 1000);
+    session.append(r, r.received_ms ?? r.uptime_s * 1000);
   }
-  if (!session.rows.length || session.dropped) throw Error('Select a recording with 1 to 200,000 frames.');
+  if (!session.rows.length) throw Error('The recording is empty.');
   return session;
 }
 export function csv(rows: Frame[]) {
   const columns: (keyof Frame)[] = rows.some((r) => r.sequence != null || r.simulated != null)
     ? [...fields, 'sequence', 'simulated']
-    : fields;
+    : [...fields];
+  const extra = [
+    'sensor_age_ms',
+    'received_ms',
+    'station_version',
+    'flight_version',
+    'station_build',
+    'flight_build',
+    'dashboard_build',
+  ] as const;
+  if (rows.some((r) => r.sensor_age_ms != null || r.station_version != null)) columns.push(...extra);
   return [
     columns.join(','),
     ...rows.map((r) =>

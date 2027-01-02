@@ -17,7 +17,8 @@ function Metric({ name, value, unit }: { name: string; value: string; unit?: str
     </div>
   );
 }
-export function Metrics({ r }: { r?: Frame }) {
+export function Metrics({ r, feet = false }: { r?: Frame; feet?: boolean }) {
+  const length = (v?: number | null) => (v == null ? null : v * (feet ? 3.280839895 : 1));
   const state = r?.flight_state;
   return (
     <>
@@ -29,8 +30,8 @@ export function Metrics({ r }: { r?: Frame }) {
           }
         />
         <Metric name="Flight phase" value={state == null ? 'UNKNOWN' : STATE_NAMES[state]} />
-        <Metric name="Altitude" value={fmt(r?.alt_m)} unit="m" />
-        <Metric name="Vertical speed" value={fmt(r?.velocity)} unit="m/s" />
+        <Metric name="Altitude" value={fmt(length(r?.alt_m))} unit={feet ? 'ft' : 'm'} />
+        <Metric name="Vertical speed" value={fmt(length(r?.velocity))} unit={feet ? 'ft/s' : 'm/s'} />
         <Metric name="Acceleration" value={fmt(r?.accel_g, 2)} unit="g" />
       </section>
       <nav>
@@ -43,10 +44,13 @@ export function Metrics({ r }: { r?: Frame }) {
     </>
   );
 }
-export function Vehicle({ r,angle,stale }: { r?: Frame;angle:number|null;stale:boolean }) {
-  const [inspect,inspectBrakes]=useState(false)
-  const [preview,previewAngle]=useState<number|null>(null)
-  const shown=inspect&&preview!=null?preview:angle
+export function Vehicle({ r, angle, stale }: { r?: Frame; angle: number | null; stale: boolean }) {
+  const [mode, setMode] = useState('Orbit');
+  const [depth, cut] = useState(0);
+  const [ghost, pin] = useState<Frame | null>(null);
+  const [inspect, inspectBrakes] = useState(false);
+  const [preview, previewAngle] = useState<number | null>(null);
+  const shown = inspect && preview != null ? preview : angle;
   const [annotate, labels] = useState(false);
   const [section, setSection] = useState(false);
   const [wire, setWire] = useState(false);
@@ -54,7 +58,16 @@ export function Vehicle({ r,angle,stale }: { r?: Frame;angle:number|null;stale:b
   return (
     <section className="vehicle">
       <h2>
-        <button aria-pressed={inspect} onClick={()=>{inspectBrakes(!inspect);previewAngle(null)}}>Brakes</button><span className="grow" />
+        <button
+          aria-pressed={inspect}
+          onClick={() => {
+            inspectBrakes(!inspect);
+            previewAngle(null);
+          }}
+        >
+          Brakes
+        </button>
+        <span className="grow" />
         <button aria-pressed={annotate} onClick={() => labels(!annotate)}>
           Labels
         </button>
@@ -65,11 +78,40 @@ export function Vehicle({ r,angle,stale }: { r?: Frame;angle:number|null;stale:b
           Wire
         </button>
       </h2>
+      <div className="cadTools">
+        <select aria-label="CAD view" value={mode} onChange={(e) => setMode(e.target.value)}>
+          {['Orbit', 'Front', 'Side', 'Top', 'Axes', 'Hull', 'Flaps', 'Explode'].map((v) => (
+            <option key={v}>{v}</option>
+          ))}
+        </select>
+        <button
+          disabled={!ghost && !attitude}
+          aria-pressed={!!ghost}
+          onClick={() => pin(ghost ? null : (r ?? null))}
+        >
+          {ghost ? 'Clear ghost' : 'Pin pose'}
+        </button>
+        {section && (
+          <input
+            aria-label="Section depth"
+            type="range"
+            min="-100"
+            max="100"
+            value={depth}
+            onChange={(e) => cut(+e.target.value)}
+          />
+        )}
+      </div>
       <div className="model">
-        {!inspect&&<RollScale roll={attitude ? r.yaw_deg : null} />}
+        {!inspect && <RollScale roll={attitude ? r.yaw_deg : null} />}
         <Tape label="ALT / m" value={r?.alt_m} step={r?.alt_m != null && Math.abs(r.alt_m) > 300 ? 10 : 2} />
         <Tape label="V / m/s" value={r?.velocity} step={1} right />
-        <RocketView brake={shown} focusBrakes={inspect}
+        <RocketView
+          mode={mode}
+          depth={depth}
+          ghost={ghost}
+          brake={shown}
+          focusBrakes={inspect}
           annotate={annotate}
           section={section}
           wire={wire}
@@ -77,13 +119,40 @@ export function Vehicle({ r,angle,stale }: { r?: Frame;angle:number|null;stale:b
           pitch={attitude ? r.pitch_deg : null}
           yaw={attitude ? r.roll_deg : null}
         />
-        <small>{attitude ? 'IMU · relative to pad' : 'Reference pose'}</small>
-        {inspect&&<b className="brakeRead">{preview!=null?'PREVIEW':angle==null?'NO MAPPING / DATA':stale?'LAST KNOWN':'ENCODER EST.'} {shown!=null?shown.toFixed(1)+' deg':''}</b>}
+        <small>
+          {attitude && stale ? 'Last known pose' : attitude ? 'IMU · relative to pad' : 'Reference pose'}
+        </small>
+        {inspect && (
+          <b className="brakeRead">
+            {preview != null
+              ? 'PREVIEW'
+              : angle == null
+                ? 'NO MAPPING / DATA'
+                : stale
+                  ? 'LAST KNOWN'
+                  : 'ENCODER EST.'}{' '}
+            {shown != null ? shown.toFixed(1) + ' deg' : ''}
+          </b>
+        )}
         <span>Pad +Z ↑</span>
       </div>
-      {inspect&&<div className="brakePreview"><button onClick={()=>previewAngle(preview==null?angle??0:null)}>{preview==null?'Preview':'End preview'}</button>
-      <input type="range" aria-label="Preview flap angle" min="0" max="90" value={shown??0} disabled={preview==null} onChange={e=>previewAngle(+e.target.value)}/>
-      <b>{r?.enc_count??'--'} ct</b></div>}
+      {inspect && (
+        <div className="brakePreview">
+          <button onClick={() => previewAngle(preview == null ? (angle ?? 0) : null)}>
+            {preview == null ? 'Preview' : 'End preview'}
+          </button>
+          <input
+            type="range"
+            aria-label="Preview flap angle"
+            min="0"
+            max="90"
+            value={shown ?? 0}
+            disabled={preview == null}
+            onChange={(e) => previewAngle(+e.target.value)}
+          />
+          <b>{r?.enc_count ?? '--'} ct</b>
+        </div>
+      )}
       <div className="angles">
         {['Roll', 'Pitch', 'Yaw'].map((a, i) => (
           <div key={a}>

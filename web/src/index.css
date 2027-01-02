@@ -1017,3 +1017,19 @@ summary{cursor:pointer}
 .audience b {font-size:9cqw;letter-spacing:-.04em}
 .audience strong {font:15cqw var(--mono);letter-spacing:-.08em}
 .audience span {font:3.8cqw var(--mono)}
+
+.palette[open]{width:min(390px,94vw);display:grid;gap:4px;padding:18px}
+.palette input,.analysis input:not([type=range]){padding:9px;background:var(--bg);color:var(--text);border:1px solid var(--grid);min-width:0;max-width:100%}
+.palette button,.eventLine{text-align:left;justify-content:start}
+.eventLine{display:flex;width:100%;gap:14px;white-space:normal;overflow-wrap:anywhere;padding:10px 0;border:0;border-bottom:1px solid var(--grid)}
+.eventLine time{font:12px var(--mono);color:var(--muted)}
+
+.cadTools{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+.cadTools>*{font:11px var(--mono);max-width:110px;background:var(--bg);color:var(--text)}
+.cadTools select{border:1px solid var(--grid);padding:4px}
+.station .vehicle:has(.cadTools){display:flex;flex-direction:column}
+.station .vehicle .model{flex:1;min-height:120px}
+
+.posePair{display:grid;grid-template-columns:repeat(2,minmax(300px,1fr));min-height:390px;overflow:auto;flex:1}
+.posePair>div{display:flex;flex-direction:column;padding:8px;border-inline-end:1px solid var(--grid)}
+.posePair .vehicle{flex:1}

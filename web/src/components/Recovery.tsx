@@ -48,7 +48,7 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
   const corner = (lat: number, lon: number) => offset(origin, { ...origin, lat, lon });
   const nw = layer && corner(layer.bounds[3], layer.bounds[0]);
   const se = layer && corner(layer.bounds[1], layer.bounds[2]);
-  const age = rows[index].time - current.time;
+  const age = Math.max(rows[index].time - current.time, (rows[index].sensor_age_ms ?? 0) / 1000);
   const held = status !== 'receiving' && status !== 'Review';
   return (
     <div className="recovery">
@@ -173,11 +173,17 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
 }
 
 export function LinkView({ session, index }: ViewProps) {
-  const { measured, bins, period, missing, percent } = continuity(session.rows, index);
+  const { measured, bins, period, missing, percent, late, duplicates, pending, confirmed, resets } =
+    continuity(session.rows, index);
   const max = Math.max(0.1, ...bins.map((b) => b.dt ?? 0));
   const alerts = bins.filter((b) => b.gap || b.skipped);
   return (
     <div className="analysis">
+      {measured && (
+        <p>
+          {confirmed} confirmed / {pending} pending / {late} late / {duplicates} duplicate / {resets} resets
+        </p>
+      )}
       <small>{measured ? 'Sequence gaps' : 'Estimated missing frames'}</small>
       <strong>{percent == null ? '—' : percent.toFixed(1) + '%'}</strong>
       <p>

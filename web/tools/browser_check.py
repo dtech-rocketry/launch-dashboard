@@ -33,7 +33,7 @@ def exercise(page, server, url, folder):
             assert page.evaluate("document.documentElement.scrollHeight") == height
     page.set_viewport_size(dict(width=1280, height=720))
     for layout in ["Instrument", "Terminal", "Orbital"]:
-        page.get_by_label("Workspace").select_option(layout)
+        page.get_by_label("Workspace",exact=True).select_option(layout)
         page.get_by_title("Session tools").click()
         page.get_by_label("Systems dock").select_option("Left")
         page.get_by_title("Close").click()
@@ -84,6 +84,16 @@ def exercise(page, server, url, folder):
         page.get_by_text("Download report").click()
     assert "37.000020" in report.value.path().read_text(encoding="utf8")
     center = page.get_by_label("Center view")
+    page.keyboard.press("Control+k")
+    page.get_by_label("Find workspace").fill("Events")
+    page.keyboard.press("Enter")
+    page.get_by_label("Annotation").fill("Review point")
+    page.get_by_role("button",name="Bookmark",exact=True).click()
+    page.get_by_text("Note / Review point",exact=False).first.wait_for()
+    center.select_option("Vehicle")
+    for mode in ["Axes","Top","Explode","Flaps","Orbit"]:
+        page.get_by_label("CAD view").select_option(mode)
+        page.wait_for_timeout(90)
     center.select_option("Preflight")
     page.get_by_text("Checks paused").wait_for()
     center.select_option("Inspector")

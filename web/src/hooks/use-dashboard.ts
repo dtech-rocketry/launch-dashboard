@@ -53,7 +53,7 @@ export function useDashboard() {
           await fetch('healthz', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
         ).json();
         if (!disposed) {
-          setArchive(h.archive ?? null);
+          setArchive(h.recording_drops ? 'Recording queue overflow' : (h.archive ?? null));
           setRoute(h.calibration_route ?? null);
           setRecording(h.recording ?? null);
           setCalibrationBlock(h.calibration_block ?? 'Update the bridge to verify calibration.');
