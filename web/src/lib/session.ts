@@ -69,7 +69,10 @@ export class Session {
       this.rejectedAtStart = this.invalid;
       this.overrunsAtStart = this.overruns;
     }
-    const base = fresh ? undefined : prev;
+    // A pressure zero is a coordinate change, not vertical travel. Start the
+    // flight statistics at departure from IDLE, including in archived replays.
+    const onPad = rec.flight_state === 0;
+    const base = fresh || onPad || prev?.flight_state === 0 ? undefined : prev;
     let velocity = null;
     if (base && !gap && delta > 0.008 && rec.alt_m != null && base.alt_m != null) {
       const v = (rec.alt_m - base.alt_m) / delta;
@@ -137,7 +140,7 @@ export function parseCsv(text: string) {
     keys.forEach((key, i) => {
       const v = cells[i]?.trim();
       if (!v) data[key] = null;
-      else if (key.endsWith('_ok') || key === 'motor_on')
+      else if (key.endsWith('_ok') || key === 'motor_on' || key === 'simulated')
         data[key] = v === '1' || v === 'true' ? true : v === '0' || v === 'false' ? false : null;
       else data[key] = Number(v);
     });
@@ -150,10 +153,13 @@ export function parseCsv(text: string) {
   return session;
 }
 export function csv(rows: Frame[]) {
+  const columns: (keyof Frame)[] = rows.some((r) => r.sequence != null || r.simulated != null)
+    ? [...fields, 'sequence', 'simulated']
+    : fields;
   return [
-    fields.join(','),
+    columns.join(','),
     ...rows.map((r) =>
-      fields
+      columns
         .map((k) => {
           const v = r[k];
           return typeof v === 'boolean' ? Number(v) : k === 'uptime_s' ? (v ?? r.time) : v;

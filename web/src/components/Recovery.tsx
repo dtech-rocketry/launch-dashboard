@@ -114,17 +114,19 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
 }
 
 export function LinkView({ session, index }: ViewProps) {
-  const { bins, period, missing, percent } = continuity(session.rows, index);
+  const { measured, bins, period, missing, percent } = continuity(session.rows, index);
   const max = Math.max(0.1, ...bins.map((b) => b.dt ?? 0));
   const alerts = bins.filter((b) => b.gap || b.skipped);
   return (
     <div className="analysis">
-      <small>Estimated missing frames</small>
+      <small>{measured ? 'Sequence gaps' : 'Estimated missing frames'}</small>
       <strong>{percent == null ? '—' : percent.toFixed(1) + '%'}</strong>
       <p>
-        {period
-          ? missing + ' estimated missing · ' + (1000 * period).toFixed(1) + ' ms typical interval'
-          : 'Waiting for consistent onboard timestamps'}
+        {measured
+          ? missing + ' missing end to end'
+          : period
+            ? missing + ' estimated missing · ' + (1000 * period).toFixed(1) + ' ms typical interval'
+            : 'Waiting for consistent onboard timestamps'}
       </p>
       <svg
         viewBox="0 0 360 110"
@@ -171,13 +173,15 @@ export function LinkView({ session, index }: ViewProps) {
             <span>{clock(b.time)}</span>
             <b>
               {b.dt == null || b.dt < 0 ? 'Gap' : Math.round(b.dt * 1000) + ' ms'} ·{' '}
-              {b.skipped ? '~' + b.skipped + ' missing' : 'break'}
+              {b.skipped ? (measured ? '' : '~') + b.skipped + ' missing' : 'break'}
             </b>
           </div>
         ))}
       <p>
-        Bright bars mark delays. Timing estimates include rate changes and interruptions. The feed has no
-        sequence numbers to confirm radio loss.
+        Bright bars mark delays or gaps.{' '}
+        {measured
+          ? 'Sequence gaps include receiver, bridge and browser drops. Radio loss alone cannot be isolated.'
+          : 'Timing estimates include rate changes and interruptions. This feed lacks sequence numbers.'}
       </p>
     </div>
   );

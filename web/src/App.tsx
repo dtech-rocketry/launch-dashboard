@@ -1,4 +1,5 @@
 import { brakeAngle, type BrakeScale } from './lib/brakes';
+import { Calibration } from './components/Calibration';
 import { useEffect, useEffectEvent, useRef, useState, useCallback } from 'react';
 import {
   Sun,
@@ -23,7 +24,8 @@ import { Station } from './components/Station';
 import { Metrics, Systems } from './components/Instruments';
 
 export default function App() {
-  const { bridge, now, demo, recording, toggleDemo, clear } = useDashboard();
+  const { bridge, now, demo, recording, archive, route, calibrationBlock, toggleDemo, clear } =
+    useDashboard();
   const [file, setFile] = useState<Session | null>(null);
   const [reference, setReference] = useState<Session | null>(null);
   const [cursor, setCursor] = useState<number | null>(null);
@@ -35,7 +37,7 @@ export default function App() {
   const [split, setSplit] = useState(() => Number(localStorage.getItem('darc.split')) || 66);
   const [scale, setScale] = useState<BrakeScale | null>(null);
   const [day, theme] = useState(false);
-  const [command, setCommand] = useState('Calibrate');
+
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const compare = useRef(false);
@@ -100,28 +102,6 @@ export default function App() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
-  async function calibrate() {
-    if (!live || state !== 0 || !confirm('Start guided calibration on the connected flight computer?'))
-      return;
-    if (
-      bridge.source !== 'gs' ||
-      link(bridge.status, bridge.last, Date.now()) !== 'receiving' ||
-      bridge.rows.at(-1)?.flight_state !== 0
-    )
-      return;
-    setCommand('Sending…');
-    try {
-      const response = await fetch('command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'zero' }),
-      });
-      setCommand((await response.json()).ok ? 'Sent' : 'Failed');
-    } catch {
-      setCommand('Failed');
-    }
-    setTimeout(() => setCommand('Calibrate'), 3000);
-  }
   const playStart = useEffectEvent(() => cursor);
   useEffect(() => {
     if (!playing) return;
@@ -157,7 +137,13 @@ export default function App() {
     return () => window.removeEventListener('keydown', keyboard);
   }, [index, rows, seek]);
   const mode =
-    source === 'demo' ? 'Simulation' : source === 'replay' ? 'Replay' : live ? 'Live' : 'Ground station';
+    source === 'demo' || r?.simulated
+      ? 'Simulation'
+      : source === 'replay'
+        ? 'Replay'
+        : live
+          ? 'Live'
+          : 'Ground station';
   return (
     <main data-layout={layout} data-dock={dock} className={day ? 'day' : ''}>
       <header>
@@ -175,6 +161,7 @@ export default function App() {
           ))}
         </select>
         <span className="utc">{new Date(now).toISOString().slice(11, 19)} UTC</span>
+        <Calibration route={route} bridge={bridge} live={live} block={calibrationBlock} />
         {!file && (
           <button
             onClick={() => {
@@ -265,7 +252,7 @@ export default function App() {
           </h2>
           {reference && (
             <button className="warn" onClick={() => setReference(null)}>
-              Dashed · {reference.detail} · aligned by start ×
+              Dashed · {reference.detail} · aligned by burn when available ×
             </button>
           )}
           <div className="canvas">
@@ -337,11 +324,17 @@ export default function App() {
             ? 'CSV replay'
             : demo
               ? 'Local demo'
-              : recording
-                ? '● Recording'
-                : recording === false
-                  ? 'Bridge not recording'
-                  : 'Recording unknown'}
+              : archive && !['active', 'ready', 'off'].includes(archive)
+                ? 'Archive error'
+                : archive === 'active'
+                  ? 'Archiving flight'
+                  : archive === 'ready' && !recording && !r?.simulated
+                    ? 'Archive ready'
+                    : recording
+                      ? '● Recording'
+                      : recording === false
+                        ? 'Bridge not recording'
+                        : 'Recording unknown'}
         </span>
         <button disabled={!r} title="Download retained CSV" onClick={() => download(false)}>
           <Download />
@@ -445,9 +438,6 @@ export default function App() {
           }}
         >
           Compare CSV
-        </button>
-        <button disabled={!live || state !== 0 || command !== 'Calibrate'} onClick={() => void calibrate()}>
-          {command}
         </button>
         <button
           disabled={!!file}

@@ -68,6 +68,13 @@ test('one report per landing, preserving last known position without inventing t
   assert.equal(s.reports[1].high, 1);
 });
 
+test('pad pressure zero cannot become a velocity peak', () => {
+  const s = parseCsv('uptime_s,flight_state,alt_m\n0,0,6\n0.1,0,0\n0.2,1,0\n0.3,2,0.1');
+  assert.equal(s.rows[1].velocity, null);
+  assert.equal(s.rows[2].high, 0);
+  assert.ok(Math.abs(s.rows[3].speed - 1) < 1e-6);
+});
+
 test('encoder scale supports either direction and refuses extrapolation', async () => {
   const built = await build({ input: 'src/lib/brakes.ts', write: false });
   const { brakeAngle } = await import(
@@ -79,4 +86,16 @@ test('encoder scale supports either direction and refuses extrapolation', async 
   assert.equal(brakeAngle(40, null), null);
   assert.equal(brakeAngle(null, scale), null);
   assert.equal(brakeAngle(0, { closed: 0, open: 200, degrees: 50 }), 0);
+});
+
+test('sequence rollover, duplicate, restart and simulation export', () => {
+  const s = parseCsv(
+    'uptime_s,flight_state,alt_m,sequence,simulated\n1,2,1,65535,1\n1.02,2,2,1,1\n1.03,2,2,1,1\n1.04,2,3,2,1',
+  );
+  const rows = parseCsv(csv(s.rows)).rows;
+  assert.equal(rows[0].simulated, true);
+  assert.equal(continuity(rows, 3).missing, 1);
+  rows[3].uptime_s = 0;
+  rows[3].sequence = 50;
+  assert.equal(continuity(rows, 3).missing, 1);
 });

@@ -67,13 +67,16 @@ export function Profile({
       plots.forEach(([field, title], panel) => {
         const top = height * [0, 0.48, 0.74][panel] + 26,
           bottom = height * [0.48, 0.74, 1][panel] - 8;
-        const traces: { points: (Frame | null)[]; color: string }[] = [];
+        const traces: { points: (Frame | null)[]; color: string; shift: number }[] = [];
         let low = 0,
           high = 1;
         function trace(s: Session, color: string) {
           const points: (Frame | null)[] = [];
-          const a = lookup(s.rows, start),
-            b = lookup(s.rows, end);
+          const burn = session.rows[index]?.burn;
+          const other = s.rows.at(-1)?.burn;
+          const shift = s === session || burn == null || other == null ? 0 : burn - other;
+          const a = lookup(s.rows, start - shift),
+            b = lookup(s.rows, end - shift);
           const step = Math.max(1, Math.floor((b - a) / width));
           for (let i = a; i <= b && s.rows.length; i += step) {
             let min: Frame | undefined, max: Frame | undefined;
@@ -93,7 +96,7 @@ export function Profile({
             if (min && max)
               points.push(...(min === max ? [min] : min.time < max.time ? [min, max] : [max, min]));
           }
-          traces.push({ points, color });
+          traces.push({ points, color, shift });
         }
         if (reference) trace(reference, day ? '#666666' : '#aaaaaa');
         trace(session, ink);
@@ -122,7 +125,7 @@ export function Profile({
         ctx.beginPath();
         ctx.rect(left, top - 1, width, bottom - top + 2);
         ctx.clip();
-        for (const { points, color } of traces) {
+        for (const { points, color, shift } of traces) {
           ctx.beginPath();
           let pen = false;
           for (const r of points) {
@@ -130,8 +133,8 @@ export function Profile({
               pen = false;
               continue;
             }
-            if (pen) ctx.lineTo(x(r.time), y(r[field]!));
-            else ctx.moveTo(x(r.time), y(r[field]!));
+            if (pen) ctx.lineTo(x(r.time + shift), y(r[field]!));
+            else ctx.moveTo(x(r.time + shift), y(r[field]!));
             pen = true;
           }
           ctx.strokeStyle = color;

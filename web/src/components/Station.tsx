@@ -7,8 +7,7 @@ import { clock } from '../lib/clock';
 const views = ['Vehicle', 'Landing map', 'Packet loss', 'Reports', 'Diagnostics'] as const;
 type View = (typeof views)[number];
 interface Props extends ViewProps {
-  brake: number | null;
-  status: string;
+  brake:number|null;status: string;
   day: boolean;
   seek: (i: number) => void;
 }
@@ -16,7 +15,7 @@ export function Station(props: Props) {
   const { session, index, status, day, seek } = props;
   const r = session.rows[index];
   const [view, setView] = useState<View>('Vehicle');
-  const [windows, setWindows] = useState<{ view: View; win: Window; body: HTMLElement }[]>([]);
+  const [windows, setWindows] = useState<{ view: View; win: Window; body:HTMLElement }[]>([]);
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
     const cleanup = () => windows.forEach((w) => w.win.close());
@@ -42,19 +41,12 @@ export function Station(props: Props) {
     document
       .querySelectorAll('link[rel=stylesheet],style')
       .forEach((n) => win.document.head.append(n.cloneNode(true)));
-    setWindows([...windows.filter((w) => !w.win.closed), { view, win, body: win.document.body }]);
+    setWindows([...windows.filter((w) => !w.win.closed), { view, win, body:win.document.body }]);
   }
   function render(v: View) {
     switch (v) {
       case 'Vehicle':
-        return (
-          <Vehicle
-            key={session.source}
-            r={r}
-            angle={props.brake}
-            stale={status !== 'receiving' && status !== 'Review'}
-          />
-        );
+        return <Vehicle key={session.source} r={r} angle={props.brake} stale={status!=='receiving'&&status!=='Review'} />;
       case 'Landing map':
         return <LandingMap {...props} />;
       case 'Packet loss':

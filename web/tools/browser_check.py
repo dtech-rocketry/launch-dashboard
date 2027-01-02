@@ -17,10 +17,13 @@ def exercise(page, server, url, folder):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_default_timeout(8000)
     page.goto(url + "#demo")
-    assert page.locator("header > svg, header h1, header .sub, header b").count() == 0
+    assert page.locator("header > svg, header h1, header .sub, header > b").count() == 0
     page.get_by_text("Demo flight", exact=True).wait_for()
     page.get_by_text("Simulation", exact=True).wait_for()
     page.get_by_text("RECEIVING", exact=True).wait_for()
+    page.get_by_text("Pad zero", exact=True).click()
+    assert page.get_by_role("button", name="Calibrate IMU & zero pad").is_disabled()
+    page.get_by_role("button", name="Close").click()
     page.wait_for_timeout(1200)
     for width, height in [(1920, 1080), (1366, 650), (1280, 720), (1000, 600), (390, 844)]:
         page.set_viewport_size(dict(width=width, height=height))

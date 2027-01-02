@@ -26,8 +26,11 @@ Requirements: Python 3.9+ (standard library only — no `pip install`), and a de
 The built UI is committed in `dist/`, so Node.js is **not** needed just to run it.
 
 ```sh
-# USB mode (recommended): XIAO ground station on COM9 + T-Beam flight computer on COM8
-# (COM8 is only used by the Calibrate button; without --fc-port everything else still works)
+# Paired LoRa via the USB ground station
+python dashboard.py --serial COM9
+
+# Optional direct USB for calibration
+# Replace COM9 and COM8 with the ground station and flight computer ports.
 python dashboard.py --serial COM9 --fc-port COM8
 
 # Wi-Fi mode: laptop joined to the RocketGS AP (password launchpad1)
@@ -67,7 +70,7 @@ On narrow windows, scroll from plots to vehicle to system data.
 Choose a center view with the **Vehicle** selector. Use **Pop out** to open a synchronized
 window, move it to another display and use Fullscreen. Keep the main dashboard open.
 Views share the feed and review cursor. Allow dashboard pop-ups if prompted. The vehicle
-supports wheel zoom and double-click reset. The model uses monochrome shading.
+supports wheel zoom and double-click reset. Grayscale markings are illustrative.
 
 - **Landing map** plots valid fixes on a north-up local grid using a short-distance
   approximation. The square is the first retained fix for this flight. The dot is the latest
@@ -83,6 +86,58 @@ supports wheel zoom and double-click reset. The model uses monochrome shading.
   30 are kept in the current session. Reports appear when the review cursor reaches landing.
   Download a standalone HTML report before clearing or reloading. Open it locally to print
   or save as PDF. Treat exported coordinates as private.
+
+## Flight archives and sequence gaps
+
+The live bridge writes one CSV per observed active flight to ~/.darc/flights
+from ARMED or the first observed active state through LANDED. A return to IDLE,
+clock reset or shutdown can leave a partial flight. Use --archive-dir PATH or
+--no-archive. Inspect /healthz for archive errors. Keep location data private.
+Use Open CSV or the offline flight-data-analysis app to review. The legacy
+--record file keeps its original columns. Automatic archives preserve sequence
+and simulation fields where available. Demo, replay and explicitly flagged
+simulation frames are excluded. Older unmarked sources can include simulation.
+
+Fast v2 uses $F2 lines with a final sequence number. Gaps count missing frames
+end to end, including receiver, bridge or browser drops. Legacy inputs retain
+the timing estimate. Compare CSV aligns traces by burn when both have observed
+it, and otherwise by recording start.
+
+## Pad zero and attitude verification
+
+For LoRa, install the updated ground station and FlightComputerSim. Before
+building the latter run `python pad_radio.py ../flight-computer-2026-27/FlightComputerSim`
+once from this directory. Keep the ignored PadKey.h, paired firmware and
+~/.darc-pad.key private. Use a different key per vehicle with --key during
+pairing and --pad-key when serving. Run `python dashboard.py` over Wi-Fi or
+`python dashboard.py --serial COM9` over ground-station USB. The paired
+flight computer needs no direct USB connection. Only use an inert bench
+assembly with the motor disconnected while validating.
+
+For the alternative direct USB route, connect a separate cable to the
+flight computer. The bridge uses Windows COM ports. Set the actual ports for your
+equipment. For example, `python dashboard.py --serial COM9 --fc-port COM8` reads the
+ground station on COM9 and communicates with the flight computer on COM8.
+
+1. Confirm the device and port assignments. Keep the vehicle upright and stationary
+   in its reference pose. Open **Pad zero** on a live IDLE feed.
+2. Review the four readings. Confirm **Calibrate IMU & zero pad** once. The paired firmware checks live IDLE, disabled motor automation, sensor health and stillness before applying both references. For the USB route the bridge checks
+   direct USB telemetry for live IDLE, motor off and IMU/barometer flags. It then sends
+   the firmware's existing `calibrate` command. This changes the device reference.
+3. Wait for the IMU and barometer replies and independent telemetry readback. The UI
+   reports whether it observed all axes within 2 degrees and altitude within 1 m over
+   recent samples. These display tolerances do not certify sensor accuracy or readiness.
+   A timeout means the outcome is unknown. Inspect the device before retrying.
+4. Check one axis at a time on an inert bench assembly. With the longitudinal axis
+   aligned to board Z, spin should change rocket roll, board Y changes pitch and board X
+   changes rocket yaw. Verify actual mounting and signs physically. Zero does not fix
+   a different mounting or measure absolute heading. Integrated Z rotation drifts.
+
+The legacy compact protocol casts rounded angles to signed 8-bit fields. The bridge uses a
+recent full-angle frame to choose between plausible values 256 degrees apart. It
+withholds ambiguous angles without a suitable reference. Fast rotation can still alias.
+Fast v2 carries signed tenths of degrees across the full range. IDLE samples
+are excluded from velocity estimates and peak accumulation across pad re-zero.
 
 ## CAD source and rendering
 
@@ -117,15 +172,14 @@ preview nor the mapping sends commands.
 - Choose a time window, drag the plot or scrub the slider with arrow keys. Event buttons jump to
   phase transitions and gaps. During review, live collection continues in the background.
   **Return to feed** exits review. **Frame** shows normalized telemetry and derived fields.
-- **Open CSV** loads a bridge recording locally. **Session tools > Compare CSV** overlays a
+- **Open CSV** loads a bridge recording locally. **Session tools ? Compare CSV** overlays a
   dashed reference aligned to each recording's first sample. Click its label to remove it.
   Use recordings from one flight per file. The browser importer requires numeric uptime and state.
 - **CSV** downloads retained rows. **Export window** restricts export to the visible time range.
   The browser drops 10,000 oldest frames when the buffer exceeds 200,000, with a visible warning.
   Larger imports are rejected. Use `--record` from startup for a persistent archive. Recording
   status indicates an open bridge log and does not certify radio delivery or disk integrity.
-- **Session tools** also contains guarded clear and calibration actions. Calibration requires a
-  receiving ground station in IDLE. A sent command does not confirm hardware completion.
+- **Session tools** contains guarded history clearing. Calibration is in **Pad zero**.
 
 ## Integration and verification
 
@@ -191,7 +245,7 @@ python dashboard.py [--gs-host 192.168.71.1] [--gs-port 5005]
 | Flag | Effect |
 |---|---|
 | `--serial PORT` | Read the ground station's USB serial telemetry mirror (e.g. `COM9`) instead of Wi-Fi TCP. Raw Win32 calls via `ctypes`; DTR/RTS left disabled so the ESP32-S3 is not reset; auto-reconnects. |
-| `--fc-port PORT` | Flight computer USB serial port (e.g. `COM8`) used by the dashboard's Calibrate / Zero button (`POST /command {"action":"zero"}` sends `calibrate` to the FC and re-opens the port only for that write). |
+| `--fc-port PORT` | Flight computer USB serial port (e.g. `COM8`) used by the dashboard's Pad zero button (`POST /command {"action":"zero"}` sends `calibrate` to the FC and reads back its calibration messages). |
 | `--gs-host`, `--gs-port` | Ground station TCP endpoint (defaults `192.168.71.1:5005`) |
 | `--bind`, `--http-port` | Where the dashboard is served (default `127.0.0.1:8080`) |
 | `--demo` | Synthetic 152 m flight generated by the bridge |
@@ -239,7 +293,7 @@ Run the Python tests with `python test_dashboard.py -v`.
   `FlightComputerSim` firmware uses the safe read-modify-write (`CTRL1 |= 0x40` → `0x60`), sets ±8 g,
   and decodes the samples little-endian (empirically the QMI8658 output is LE even with bit 5 set).
   **Unplug/replug the board once** to clear the old state.
-* **Rocket 3D model doesn't match the board** — press **Calibrate** (or send `calibrate` on the FC's
+* **Rocket 3D model doesn't match the board** — open **Pad zero** (or send `calibrate` on the FC's
   serial console) with the rocket sitting still in its pad pose. It measures the gyro bias, the
   resting up-vector, trims roll/pitch/yaw to 0 and re-zeros the barometer, so the model and the
   "Distance from pad" tile start from the current pose and 0 m.

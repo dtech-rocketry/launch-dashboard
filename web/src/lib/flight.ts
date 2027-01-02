@@ -38,7 +38,8 @@ export function continuity(rows: Frame[], index: number) {
     const r = rows[i],
       p = rows[i - 1];
     const dt = r.uptime_s != null && p.uptime_s != null ? r.uptime_s - p.uptime_s : null;
-    intervals.push({ dt, gap: r.gap, time: r.time });
+    const delta = r.sequence == null || p.sequence == null ? null : (r.sequence - p.sequence + 65536) % 65536;
+    intervals.push({ delta, dt, gap: r.gap, time: r.time });
   }
   const sorted = intervals
     .map((x) => x.dt)
@@ -52,14 +53,28 @@ export function continuity(rows: Frame[], index: number) {
       : null;
   let missing = 0,
     observed = 0;
-  const bins = intervals.map(({ dt, gap, time }) => {
+  const measured = rows[index]?.sequence != null;
+  const bins = intervals.map(({ delta, dt, gap, time }) => {
     const valid = dt != null && dt > 0;
+    if (measured) {
+      const usable = dt != null && dt > 0 && delta != null && delta > 0 && delta < 32768;
+      const skipped = usable ? delta - 1 : 0;
+      if (usable) observed++;
+      missing += skipped;
+      return { dt, time, gap, skipped };
+    }
     const skipped = valid && period ? Math.max(0, Math.round(dt / period) - 1) : 0;
     if (valid) observed++;
     missing += skipped;
     return { dt, time, gap, skipped };
   });
-  return { bins, period, missing, percent: period ? (100 * missing) / (observed + missing) : null };
+  return {
+    measured,
+    bins,
+    period,
+    missing,
+    percent: (measured ? observed : period) ? (100 * missing) / (observed + missing) : null,
+  };
 }
 
 export type Report = {

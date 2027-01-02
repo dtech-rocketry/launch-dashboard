@@ -2,9 +2,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 interface RocketViewProps {
-  brake: number | null;
-  focusBrakes: boolean;
-  annotate: boolean;
+  brake:number|null; focusBrakes:boolean; annotate: boolean;
   wire: boolean;
   section: boolean;
   /**
@@ -125,22 +123,13 @@ function buildFallbackRocket(): {
   return { group, flaps, flapMat };
 }
 
-export function RocketView({
-  brake,
-  focusBrakes,
-  annotate,
-  wire,
-  section,
-  roll,
-  pitch,
-  yaw,
-}: RocketViewProps) {
+export function RocketView({ brake, focusBrakes, annotate, wire, section, roll, pitch, yaw }: RocketViewProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const targetRef = useRef({ brake, focusBrakes, annotate, wire, section, roll, pitch, yaw });
   useEffect(() => {
     targetRef.current = { brake, focusBrakes, annotate, wire, section, roll, pitch, yaw };
-  }, [brake, focusBrakes, annotate, wire, section, roll, pitch, yaw]);
+  }, [brake,focusBrakes,annotate, wire, section, roll, pitch, yaw]);
   useEffect(() => {
     const host = hostRef.current;
     const canvas = canvasRef.current;
@@ -169,9 +158,7 @@ export function RocketView({
     const marks = [new THREE.Vector3(0, MODEL_HEIGHT, 0), new THREE.Vector3(), new THREE.Vector3()];
     let hasModel = false;
     const flaps: { pivot: THREE.Group; axis: THREE.Vector3; sign: number }[] = [];
-    let angle = 0,
-      focused = false;
-    let known = false;
+    let angle=0, focused=false; let known=false;
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(-3, 3, 3, -3, 0.1, 150);
     const target = new THREE.Vector3(0, 5.9, 0);
@@ -246,6 +233,7 @@ export function RocketView({
         assemblyGeo.translate(-c[0], -c[1], -c[2]);
         assemblyGeo.scale(scale, scale, scale);
         const assembly = new THREE.Mesh(assemblyGeo, hullMat);
+
 
         for (const f of meta.flaps || []) {
           const geo = await loadRkt(`${base}models/${f.file}`);
@@ -335,7 +323,7 @@ export function RocketView({
     };
     canvas.addEventListener('wheel', zoom, { passive: false });
     canvas.ondblclick = () => {
-      camera.zoom = focused ? 5 : 1;
+      camera.zoom = focused?5:1;
       camera.updateProjectionMatrix();
       camYaw = 0.42;
       camPitch = 0.07;
@@ -380,24 +368,20 @@ export function RocketView({
       if (canvas.ownerDocument.hidden || W < 10) return;
 
       const tgt = targetRef.current;
-      if (focused !== tgt.focusBrakes) {
-        focused = tgt.focusBrakes;
-        camera.zoom = focused ? 5 : 1;
-        camera.updateProjectionMatrix();
-        dirty = true;
+      if(focused!==tgt.focusBrakes){
+        focused=tgt.focusBrakes
+        camera.zoom=focused?5:1
+        camera.updateProjectionMatrix()
+        dirty=true
       }
-      const desired = tgt.brake ?? 0;
-      if (hasModel && (dirty || !rendered || angle !== desired || known !== (tgt.brake != null))) {
-        known = tgt.brake != null;
-        angle =
-          tgt.brake == null || Math.abs(desired - angle) < 0.02
-            ? desired
-            : angle + (desired - angle) * (1 - Math.exp(-dt * 15));
-        for (const flap of flaps)
-          flap.pivot.setRotationFromAxisAngle(flap.axis, flap.sign * THREE.MathUtils.degToRad(angle));
-        canvas.dataset.flaps = String(flaps.length);
-        canvas.dataset.brakeAngle = tgt.brake == null ? 'unknown' : angle.toFixed(2);
-        dirty = true;
+      const desired=tgt.brake??0
+      if(hasModel&&(dirty||!rendered||angle!==desired||known!==(tgt.brake!=null))){
+        known=tgt.brake!=null;
+        angle=tgt.brake==null||Math.abs(desired-angle)<.02?desired:angle+(desired-angle)*(1-Math.exp(-dt*15))
+        for(const flap of flaps)flap.pivot.setRotationFromAxisAngle(flap.axis,flap.sign*THREE.MathUtils.degToRad(angle))
+        canvas.dataset.flaps=String(flaps.length)
+        canvas.dataset.brakeAngle=tgt.brake==null?'unknown':angle.toFixed(2)
+        dirty=true
       }
       hullMat.wireframe = flapMat.wireframe = tgt.wire;
       if (tgt.pitch != null && tgt.yaw != null && tgt.roll != null) {
@@ -430,7 +414,7 @@ export function RocketView({
       previousSection = tgt.section;
       previousLabels = tgt.annotate;
       attitude.quaternion.slerp(qTarget, 1 - Math.exp(-dt * 16));
-      target.set(0, focused ? marks[1].y - 0.07 : MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
+      target.set(0, focused ? marks[1].y-.07 : MODEL_HEIGHT / 2, 0).applyQuaternion(attitude.quaternion);
       placeCamera();
       plane.setFromNormalAndCoplanarPoint(normal.subVectors(target, camera.position).normalize(), target);
       renderer.clippingPlanes = tgt.section ? clips : emptyPlanes;

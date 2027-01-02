@@ -5,7 +5,10 @@ import { DemoFlight, normalizeTelemetry } from '../lib/telemetry';
 export function useDashboard() {
   const [bridge, setBridge] = useState(() => new Session());
   const [demo, setDemo] = useState<Session | null>(null);
+  const [archive, setArchive] = useState<string | null>(null);
   const [recording, setRecording] = useState<boolean | null>(null);
+  const [route, setRoute] = useState<string | null>(null);
+  const [calibrationBlock, setCalibrationBlock] = useState('Checking flight computer connection.');
   const [now, tick] = useState(Date.now);
   useEffect(() => {
     const id = setInterval(() => tick(Date.now()), 60);
@@ -49,9 +52,18 @@ export function useDashboard() {
         const h = await (
           await fetch('healthz', { cache: 'no-store', signal: AbortSignal.timeout(3000) })
         ).json();
-        if (!disposed) setRecording(h.recording ?? null);
+        if (!disposed) {
+          setArchive(h.archive ?? null);
+          setRoute(h.calibration_route ?? null);
+          setRecording(h.recording ?? null);
+          setCalibrationBlock(h.calibration_block ?? 'Update the bridge to verify calibration.');
+        }
       } catch {
-        if (!disposed) setRecording(null);
+        if (!disposed) {
+          setArchive(null);
+          setRecording(null);
+          setCalibrationBlock('Bridge unavailable.');
+        }
       }
     }
     void health();
@@ -67,6 +79,9 @@ export function useDashboard() {
     now,
     demo,
     recording,
+    archive,
+    calibrationBlock,
+    route,
     toggleDemo: () => setDemo(demo ? null : new Session()),
     clear: () => {
       if (demo) setDemo(new Session());

@@ -40,6 +40,8 @@ export interface TelemetryRecord {
   pmu_ok: boolean | null;
   lora_ok: boolean | null;
   enc_count: number | null;
+  sequence?: number;
+  simulated?: boolean;
   motor_on: boolean | null;
   rssi_dbm: number | null;
   snr_db: number | null;
@@ -60,13 +62,18 @@ export interface StatusEvent {
 export type BridgeMessage = TelemetryRecord | StatusEvent;
 
 export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryRecord {
-  const num = (v: unknown): number | null =>
-    typeof v === 'number' && Number.isFinite(v) ? v : null;
+  const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const bool = (v: unknown): boolean | null => (typeof v === 'boolean' ? v : null);
   return {
     type: 'telemetry',
     t: num(raw.t) ?? Date.now(),
-    flight_state: raw.flight_state != null && Number.isInteger(raw.flight_state) && raw.flight_state >= 0 && raw.flight_state <= 5 ? raw.flight_state : null,
+    flight_state:
+      raw.flight_state != null &&
+      Number.isInteger(raw.flight_state) &&
+      raw.flight_state >= 0 &&
+      raw.flight_state <= 5
+        ? raw.flight_state
+        : null,
     battery_mv: num(raw.battery_mv),
     vbus_mv: num(raw.vbus_mv),
     battery_percent: num(raw.battery_percent),
@@ -89,6 +96,11 @@ export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryReco
     pmu_ok: bool(raw.pmu_ok),
     lora_ok: bool(raw.lora_ok),
     enc_count: num(raw.enc_count),
+    sequence:
+      raw.sequence != null && Number.isInteger(raw.sequence) && raw.sequence >= 0 && raw.sequence <= 65535
+        ? raw.sequence
+        : undefined,
+    simulated: bool(raw.simulated) ?? undefined,
     motor_on: bool(raw.motor_on),
     rssi_dbm: num(raw.rssi_dbm),
     snr_db: num(raw.snr_db),
@@ -204,8 +216,7 @@ export class DemoFlight {
     this.accel = 0;
     this.parachute = false;
     const burn = DemoFlight.BURN_S;
-    this.vbo =
-      (-G0 * burn + Math.sqrt(G0 * G0 * burn * burn + 8 * G0 * this.apogeeTarget)) / 2;
+    this.vbo = (-G0 * burn + Math.sqrt(G0 * G0 * burn * burn + 8 * G0 * this.apogeeTarget)) / 2;
     this.netA = this.vbo / burn;
   }
 
@@ -275,7 +286,18 @@ export class DemoFlight {
     const temp = 21.6 - 0.0065 * this.alt + 0.05 * Math.sin(t * 0.7);
     // Simulated IMU attitude: gentle sway on the pad, shake on burn, wider sway
     // under the parachute — so the 3D model visibly follows the IMU in demo mode.
-    const sway = this.state === 0 ? 0.35 : this.state === 1 ? 0.5 : this.state === 2 ? 0.55 : this.state === 3 ? 1.3 : this.state === 4 ? 1.6 : 0.15;
+    const sway =
+      this.state === 0
+        ? 0.35
+        : this.state === 1
+          ? 0.5
+          : this.state === 2
+            ? 0.55
+            : this.state === 3
+              ? 1.3
+              : this.state === 4
+                ? 1.6
+                : 0.15;
     const rollDeg = sway * (3.4 * Math.sin(t * 0.9) + 1.1 * Math.sin(t * 2.3 + 0.5));
     const pitchDeg = sway * (2.6 * Math.sin(t * 0.7 + 1.1) + 0.8 * Math.sin(t * 1.9));
     const yawDeg = (((t * (this.state === 4 ? 28 : 9)) % 360) + 360) % 360;
