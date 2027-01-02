@@ -1,3 +1,4 @@
+import { History } from './components/Operations';
 import { brakeAngle, type BrakeScale } from './lib/brakes';
 import { Calibration } from './components/Calibration';
 import { useEffect, useEffectEvent, useRef, useState, useCallback } from 'react';
@@ -349,17 +350,31 @@ export default function App() {
           </button>
         </h2>
         <p>{session.detail}</p>
+        <History
+          open={(f, comparison) => {
+            compare.current = comparison;
+            dialog.current?.close();
+            void read(f);
+          }}
+        />
         <details>
           <summary>Airbrake encoder mapping</summary>
           <p>
-            Enter measured linkage endpoints for this session. Linear estimate only. Recheck after an encoder
-            reset. This never drives the motor.
+            Enter measured linkage endpoints for this session. Optionally add measured intermediate positions
+            in travel order. Recheck after an encoder reset. This never drives the motor.
           </p>
           <form
             onSubmit={(event) => {
               event.preventDefault();
               const values = new FormData(event.currentTarget);
               const next = {
+                points: String(values.get('points') || '')
+                  .split(';')
+                  .filter((v) => v.trim())
+                  .map((v) => {
+                    const pair = v.split(',');
+                    return pair.length === 2 && pair.every((x) => x.trim()) ? pair.map(Number) : [NaN, NaN];
+                  }),
                 closed: Number(values.get('closed')),
                 open: Number(values.get('open')),
                 degrees: Number(values.get('angle')),
@@ -382,6 +397,10 @@ export default function App() {
             <label className="setting">
               Open angle (deg)
               <input name="angle" step="any" min="0.1" max="90" required type="number" />
+            </label>
+            <label className="setting">
+              Intermediate counts, degrees
+              <input name="points" placeholder="40,12; 80,34" />
             </label>
             <button>Apply mapping</button>
             <button type="button" onClick={() => setScale(null)}>

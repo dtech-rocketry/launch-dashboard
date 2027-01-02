@@ -301,3 +301,43 @@ Run the Python tests with `python test_dashboard.py -v`.
   every 1 ms (`CONFIG_FREERTOS_HZ=1000`) and the flight computer never blocks on USB-CDC debug prints
   (`Serial.setTxTimeoutMs(0)`, NMEA echo off unless `gpslog on`).
 * **Windows firewall prompt** — only relevant if you bind beyond `127.0.0.1`.
+
+## Operations and local history
+
+Use the center selector for **Preflight**, **Inspector** and **Spectator**.
+Preflight shows current observations and pauses during replay, simulation
+and loss of fresh data. Versions identify the telemetry generation only.
+The inspector follows the same review cursor as the CAD model and plot.
+Use Pop out and Fullscreen for a spectator display.
+
+Under Session tools, **Flight history** offers replay and comparison for
+closed local archives. Only the loopback dashboard with archiving enabled
+can fetch them. Selecting a recording keeps live collection running.
+Use the encoder mapping form to add intermediate count and angle pairs
+in travel order. Piecewise linear interpolation accepts reversed encoders
+and rejects nonmonotonic or out-of-range data. It sends no commands.
+
+With a GPS fix, choose **Offline imagery** in Landing map. Supply a locally
+licensed, north-up PNG or JPEG with decimal-degree bounds ordered west,
+south, east, north. The image stays in the view and is discarded on exit.
+Use a small georeferenced area with no rotation or dateline crossing.
+Check alignment against surveyed landmarks. This approximate overlay
+is for review only.
+
+## Software link rehearsal
+
+Export a simulator CSV first. Start the following in separate terminals.
+
+```sh
+python link_lab.py flight.csv --drop 17 --pause 60 --disconnect 180
+python dashboard.py --gs-host 127.0.0.1 --gs-port 5505 --no-archive
+```
+
+The fixture listens only on loopback. It synthesizes link and power
+fields, marks simulation, omits samples, pauses for four seconds and
+forces a reconnect. No command is sent to physical equipment. Confirm
+the sequence gaps, stale indicator, recovery and simulated source.
+Run `python -m unittest discover` for an automated rehearsal.
+
+Use the generated wire.py from telemetry-protocol. The CI package includes
+the Python bridge and built web assets, with no pairing key.

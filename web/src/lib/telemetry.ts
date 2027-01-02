@@ -40,6 +40,8 @@ export interface TelemetryRecord {
   pmu_ok: boolean | null;
   lora_ok: boolean | null;
   enc_count: number | null;
+  station_version?: string;
+  flight_version?: string;
   sequence?: number;
   simulated?: boolean;
   motor_on: boolean | null;
@@ -96,6 +98,8 @@ export function normalizeTelemetry(raw: Partial<TelemetryRecord>): TelemetryReco
     pmu_ok: bool(raw.pmu_ok),
     lora_ok: bool(raw.lora_ok),
     enc_count: num(raw.enc_count),
+    station_version: raw.station_version,
+    flight_version: raw.flight_version,
     sequence:
       raw.sequence != null && Number.isInteger(raw.sequence) && raw.sequence >= 0 && raw.sequence <= 65535
         ? raw.sequence

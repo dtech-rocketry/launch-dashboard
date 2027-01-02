@@ -21,3 +21,14 @@ jobs:
       - run: python web/tools/calibration_check.py --radio
       - run: python web/tools/calibration_check.py
       - run: python web/tools/browser_check.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launch-dashboard-${{ github.sha }}
+          path: |
+            dist/
+            dashboard.py
+            wire.py
+            pad_radio.py
+            link_lab.py
+            README.md
+          if-no-files-found: error

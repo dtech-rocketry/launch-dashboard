@@ -82,6 +82,9 @@ test('encoder scale supports either direction and refuses extrapolation', async 
   );
   const scale = { closed: 100, open: -20, degrees: 60 };
   assert.equal(brakeAngle(40, scale), 30);
+  assert.equal(brakeAngle(70,{...scale,points:[[40,20]]}),10);
+  assert.equal(brakeAngle(10,{...scale,points:[[40,20]]}),40);
+  assert.equal(brakeAngle(10,{...scale,points:[[40,20],[50,30]]}),null);
   assert.equal(brakeAngle(101, scale), null);
   assert.equal(brakeAngle(40, null), null);
   assert.equal(brakeAngle(null, scale), null);

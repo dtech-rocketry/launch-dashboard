@@ -23,6 +23,7 @@ function coords(f: Fix) {
 export function LandingMap({ session, index, status }: ViewProps & { status: string }) {
   const { rows, fixes, starts } = session;
   const [zoom, setZoom] = useState(1);
+  const [layer, setLayer] = useState<{ url: string; bounds: number[] } | null>(null);
   const first = 1 + floorIndex(fixes, (starts[floorIndex(starts, index)] ?? 0) - 1);
   const last = floorIndex(fixes, index);
   const origin = first <= last ? fix(rows[fixes[first]]) : null;
@@ -44,6 +45,9 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
   const scale = (80 / grid) * zoom;
   const x = (v: number) => 200 + (v - (zoom > 1 ? end.east : 0)) * scale;
   const y = (v: number) => 200 - (v - (zoom > 1 ? end.north : 0)) * scale;
+  const corner = (lat: number, lon: number) => offset(origin, { ...origin, lat, lon });
+  const nw = layer && corner(layer.bounds[3], layer.bounds[0]);
+  const se = layer && corner(layer.bounds[1], layer.bounds[2]);
   const age = rows[index].time - current.time;
   const held = status !== 'receiving' && status !== 'Review';
   return (
@@ -61,6 +65,18 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
             <path d="M40 0H0V40" fill="none" stroke="currentColor" opacity=".25" />
           </pattern>
         </defs>
+        {layer && nw && se && (
+          <image
+            href={layer.url}
+            x={x(nw.east)}
+            y={y(nw.north)}
+            width={(se.east - nw.east) * scale}
+            height={(nw.north - se.north) * scale}
+            preserveAspectRatio="none"
+            style={{ filter: 'grayscale(1)' }}
+            opacity=".48"
+          />
+        )}
         <rect width="400" height="400" fill="url(#local-grid)" />
         <g stroke="currentColor" fill="none">
           {[40, 80, 120, 160].map((radius) => (
@@ -86,6 +102,49 @@ export function LandingMap({ session, index, status }: ViewProps & { status: str
       </svg>
       <div className="mapbar">
         <span>□ First fix · ● Latest</span>
+        {layer ? (
+          <button onClick={() => setLayer(null)}>Remove imagery</button>
+        ) : (
+          <label style={{ cursor: 'pointer' }}>
+            Offline imagery
+            <input
+              hidden
+              type="file"
+              accept="image/jpeg,image/png"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (!f) return;
+                const raw = prompt('North-up local image bounds in decimal degrees (west,south,east,north)');
+                if (!raw) return;
+                const fields = raw.split(','),
+                  bounds = fields.map(Number),
+                  [w, s, east, n] = bounds;
+                if (
+                  !['image/jpeg', 'image/png'].includes(f.type) ||
+                  f.size > 20000000 ||
+                  fields.some((v) => !v.trim()) ||
+                  bounds.length !== 4 ||
+                  !bounds.every(Number.isFinite) ||
+                  w >= east ||
+                  s >= n ||
+                  w < -180 ||
+                  east > 180 ||
+                  s < -90 ||
+                  n > 90 ||
+                  east - w > 1 ||
+                  n - s > 1
+                ) {
+                  alert('Select a PNG or JPEG up to 20 MB with valid local bounds up to one degree.');
+                  return;
+                }
+                const reader = new FileReader();
+                reader.onload = () => setLayer({ url: String(reader.result), bounds });
+                reader.readAsDataURL(f);
+              }}
+            />
+          </label>
+        )}
         <button onClick={() => setZoom(zoom === 1 ? 4 : 1)}>{zoom === 1 ? 'Follow 4×' : 'Fit track'}</button>
       </div>
       <div className="mapbar">

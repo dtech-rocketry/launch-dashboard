@@ -1011,3 +1011,9 @@ aside button:hover {
 .brakePreview input{min-width:30px;flex:1;accent-color:var(--text)}
 summary{cursor:pointer}
 .setting input[type=number]{max-width:120px;padding:6px}
+
+.audience {flex:1;display:grid;align-content:center;justify-items:center;gap:1rem;container-type:inline-size;overflow:auto;padding:1rem}
+.audience small {text-transform:uppercase;letter-spacing:.16em}
+.audience b {font-size:9cqw;letter-spacing:-.04em}
+.audience strong {font:15cqw var(--mono);letter-spacing:-.08em}
+.audience span {font:3.8cqw var(--mono)}

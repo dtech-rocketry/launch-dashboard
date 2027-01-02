@@ -25,6 +25,7 @@ import json
 import math
 import queue
 import re
+from wire import PREFIX
 import socket
 import sys
 import threading
@@ -104,7 +105,7 @@ def parse_fast_line(line: str, now_ms: int | None = None) -> dict | None:
     if now_ms is None:
         now_ms = int(time.time() * 1000)
     parts = [p.strip() for p in line.strip().split(",")]
-    v2 = parts[0] == "$F2"
+    v2 = parts[0] == PREFIX
     if (v2 and len(parts) != 13) or (not v2 and (len(parts) < 12 or parts[0] != "$F")):
         return None
     try:
@@ -157,11 +158,22 @@ class GroundFeed:
     def __init__(self) -> None:
         self.full = None
         self.last_v2 = None
+        self.version = None
 
     def parse(self, text: str, now_ms: int | None = None) -> dict | None:
-        if not text.strip().startswith(("$F,", "$F2,")):
+        meta = re.fullmatch(r"\$V,(gs-[0-9]+),(fc-[0-9]+|unknown),(LIVE|SIM|UNKNOWN)", text.strip())
+        if meta:
+            self.version = meta.groups()
+            return None
+        if not text.strip().startswith(("$F,", PREFIX + ",")):
             rec = parse_telemetry_line(text, now_ms)
             if rec is not None:
+                if self.version:
+                    gs, fc, mode = self.version
+                    self.version = None
+                    rec.update(station_version=gs, flight_version=fc)
+                    if mode != "UNKNOWN":
+                        rec["simulated"] = mode == "SIM"
                 self.full = rec
                 if self.last_v2 is not None and 0 <= rec["t"] - self.last_v2 < 1000:
                     return None
@@ -1124,6 +1136,28 @@ def make_handler(hub: Hub, stop: threading.Event):
 
         def do_GET(self) -> None:  # noqa: N802 (http.server naming)
             path = self.path.split("?", 1)[0]
+            if path == "/history" or path.startswith("/history/"):
+                if (self.client_address[0] not in ("127.0.0.1", "::1")
+                        or not re.fullmatch(r"(localhost|127\.0\.0\.1|\[::1\])(:[0-9]+)?", self.headers.get("Host", ""))
+                        or self.headers.get("X-Darc-Local") != "1" or not hub.archive):
+                    self._send(403, b"Local archives unavailable")
+                    return
+                try:
+                    root = hub.archive.folder
+                    active = hub.archive.file
+                    names = sorted((f.name for f in root.glob("*.csv")
+                                    if re.fullmatch(r"[0-9]{8}-[0-9]{6}Z-[0-9]+\.csv", f.name)
+                                    and not f.is_symlink() and f.is_file()
+                                    and (not active or Path(active.name) != f)), reverse=True)
+                    if path == "/history":
+                        self._send(200, json.dumps(names).encode(), "application/json")
+                    elif path[9:] in names:
+                        self._send(200, (root / path[9:]).read_bytes(), "text/csv")
+                    else:
+                        self._send(404, b"Archive unavailable")
+                except OSError:
+                    self._send(503, b"Archive unavailable")
+                return
             if path in ("/", "/index.html"):
                 self._serve_file(DIST_INDEX, "text/html; charset=utf-8")
             elif path.startswith("/assets/"):

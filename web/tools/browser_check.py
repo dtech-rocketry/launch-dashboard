@@ -84,6 +84,13 @@ def exercise(page, server, url, folder):
         page.get_by_text("Download report").click()
     assert "37.000020" in report.value.path().read_text(encoding="utf8")
     center = page.get_by_label("Center view")
+    center.select_option("Preflight")
+    page.get_by_text("Checks paused").wait_for()
+    center.select_option("Inspector")
+    page.get_by_label("Filter telemetry").fill("alt_m")
+    page.get_by_text("alt_m",exact=True).first.wait_for()
+    center.select_option("Spectator")
+    page.locator(".audience strong").wait_for()
     center.select_option("Landing map")
     page.get_by_text("37.000020, -122.000000").first.wait_for()
     with page.expect_popup() as popup:

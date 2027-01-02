@@ -1,13 +1,24 @@
-﻿import { useEffect, useState } from 'react';
+import { Operations } from './Operations';
+import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LandingMap, LinkView, Reports, type ViewProps } from './Recovery';
 import { Vehicle, Systems, Metrics } from './Instruments';
 import { clock } from '../lib/clock';
 
-const views = ['Vehicle', 'Landing map', 'Packet loss', 'Reports', 'Diagnostics'] as const;
+const views = [
+  'Vehicle',
+  'Landing map',
+  'Packet loss',
+  'Reports',
+  'Diagnostics',
+  'Preflight',
+  'Spectator',
+  'Inspector',
+] as const;
 type View = (typeof views)[number];
 interface Props extends ViewProps {
-  brake:number|null;status: string;
+  brake: number | null;
+  status: string;
   day: boolean;
   seek: (i: number) => void;
 }
@@ -15,7 +26,7 @@ export function Station(props: Props) {
   const { session, index, status, day, seek } = props;
   const r = session.rows[index];
   const [view, setView] = useState<View>('Vehicle');
-  const [windows, setWindows] = useState<{ view: View; win: Window; body:HTMLElement }[]>([]);
+  const [windows, setWindows] = useState<{ view: View; win: Window; body: HTMLElement }[]>([]);
   const [blocked, setBlocked] = useState(false);
   useEffect(() => {
     const cleanup = () => windows.forEach((w) => w.win.close());
@@ -41,18 +52,29 @@ export function Station(props: Props) {
     document
       .querySelectorAll('link[rel=stylesheet],style')
       .forEach((n) => win.document.head.append(n.cloneNode(true)));
-    setWindows([...windows.filter((w) => !w.win.closed), { view, win, body:win.document.body }]);
+    setWindows([...windows.filter((w) => !w.win.closed), { view, win, body: win.document.body }]);
   }
   function render(v: View) {
     switch (v) {
       case 'Vehicle':
-        return <Vehicle key={session.source} r={r} angle={props.brake} stale={status!=='receiving'&&status!=='Review'} />;
+        return (
+          <Vehicle
+            key={session.source}
+            r={r}
+            angle={props.brake}
+            stale={status !== 'receiving' && status !== 'Review'}
+          />
+        );
       case 'Landing map':
         return <LandingMap {...props} />;
       case 'Packet loss':
         return <LinkView {...props} />;
       case 'Reports':
         return <Reports {...props} />;
+      case 'Preflight':
+      case 'Spectator':
+      case 'Inspector':
+        return <Operations view={v} session={session} index={index} status={status} />;
       case 'Diagnostics':
         return <Systems session={session} index={index} status={status} seek={seek} />;
     }
@@ -80,7 +102,7 @@ export function Station(props: Props) {
             <header>
               <b>{w.view}</b>
               <span className="grow" />
-              {session.source === 'demo'
+              {session.source === 'demo' || r?.simulated
                 ? 'Simulation'
                 : session.source === 'replay'
                   ? 'Replay'
@@ -90,7 +112,7 @@ export function Station(props: Props) {
                 Fullscreen
               </button>
             </header>
-            <Metrics r={r} />
+            {w.view !== 'Spectator' && <Metrics r={r} />}
             {render(w.view)}
           </main>,
           w.body,
